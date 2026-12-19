@@ -18,8 +18,8 @@
 > 本地执行 `scripts\package.ps1` 会在项目目录生成同样的文件（`GenesisEditor-Portable\GenesisEditor.exe`、`dist\GenesisEditor-Portable-1.0.0-win-x64.zip`、`GenesisEditor-Setup-1.0.0.exe`）；这些较大的二进制产物不纳入 Git 仓库，正式下载请使用上面的 Releases 链接。
 
 SHA-256 校验值（与 Releases 页面一致）：
-- `GenesisEditor-Setup-1.0.0.exe`：`be0d649d0dbd50b0eb4b3c34607100eec399cb0a40dd52418a7dbe5f58dcae9a`
-- `GenesisEditor-Portable-1.0.0-win-x64.zip`：`1f4733ee57c64fafc19e040fec7a3a5b82d62158f954292c3fbb972b96e0138d`
+- `GenesisEditor-Setup-1.0.0.exe`：`e451fa5b16531e943aa74a849d4d7ae6282c2295c3deff4eff522b4b252dfefb`
+- `GenesisEditor-Portable-1.0.0-win-x64.zip`：`b1ead71046280a856a1e7f040513e43abd2f8aa726edc6aa75fc445305197b68`
 
 系统要求：Windows 10 / 11 x64。首次启动会在 `%APPDATA%\GenesisEditor` 建立数据目录（设置、草稿、历史版本、素材库、模板、日志）。
 

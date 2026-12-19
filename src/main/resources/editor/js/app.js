@@ -60,6 +60,8 @@
     const prev = active();
     if (prev && prev.id !== id) saveUiState(prev);
     App.activeId = id;
+    // 任何方式激活文档（欢迎页新建 / 菜单新建 / Ctrl+N / 粘贴导入 / 打开文件）都要收起欢迎页
+    App.hideWelcome();
     App.fullPreview = false; document.body.classList.remove('fullpreview');
     if (prev && prev.id !== id) document.body.classList.toggle('read', doc.state.mode === 'read');
     else document.body.classList.toggle('read', doc.state.mode === 'read');
@@ -670,11 +672,12 @@
         if (doc) { if (doc.multi && doc.multi.length) G.Edit.setMulti(doc, []); else G.Edit.choose(doc, null); }
         return;
       }
+      // 新建 / 打开在首页（没有活动文档）时也必须可用
+      if (ctrl && K('n')) { e.preventDefault(); App.newBlankDoc(); return; }
+      if (ctrl && K('o')) { e.preventDefault(); G.Bridge.openFileDialog(); return; }
       if (!doc) return;
       const typing = isTypingTarget(e.target);
       if (ctrl && K('s')) { e.preventDefault(); App.saveActive(e.shiftKey); return; }
-      if (ctrl && K('n')) { e.preventDefault(); App.newBlankDoc(); return; }
-      if (ctrl && K('o')) { e.preventDefault(); G.Bridge.openFileDialog(); return; }
       if (ctrl && K('e')) { e.preventDefault(); G.ExportUI.open(); return; }
       if (ctrl && K('w')) { e.preventDefault(); App.closeDoc(doc.id); return; }
       if (ctrl && K('p')) { e.preventDefault(); App.setMode(doc.state.mode === 'read' ? 'edit' : 'read'); return; }

@@ -1421,6 +1421,62 @@ public final class AcceptanceRunner {
         check("真实 Ctrl+Y：重做键入", t3 != null && t3.contains("123"));
     }
 
+    // ============================================================
+    // 首页与「新建」入口回归：真实点击事件验证欢迎页收起、空白文档可编辑
+    // ============================================================
+    private void stageWelcome() throws Exception {
+        JsonNode w0 = evalTree("({visible:!document.getElementById('welcome').hidden,hasBtn:!!document.querySelector('#welcome [data-wl=\"new\"]')})");
+        check("启动后显示首页欢迎页（含「新建空白文章」按钮）", w0 != null && w0.path("visible").asBoolean() && w0.path("hasBtn").asBoolean(), String.valueOf(w0));
+        shot("welcome-01-home");
+        // 1) 真实点击首页「新建空白文章」按钮
+        app.js("document.querySelector('#welcome [data-wl=\"new\"]').click()");
+        Thread.sleep(800);
+        JsonNode s1 = evalTree("(function(){var d=G.App.active();return {docs:G.App.docs.length,welcomeHidden:document.getElementById('welcome').hidden,tabs:document.querySelectorAll('#tabs .tab').length,editable:document.querySelectorAll('#paper [data-key][contenteditable]').length,chapters:d?d.chapters.length:0,title:d?d.title:''};})()");
+        check("点击首页「新建空白文章」：立即进入空白文档编辑界面（欢迎页收起、出现标签与可编辑段落）", s1 != null && s1.path("docs").asInt() == 1 && s1.path("welcomeHidden").asBoolean() && s1.path("tabs").asInt() == 1 && s1.path("editable").asInt() >= 1 && s1.path("chapters").asInt() >= 1, String.valueOf(s1));
+        shot("welcome-02-blank-doc");
+        String txt = app.js("(function(){var d=G.App.active();var n=null;d.nodes.forEach(function(x){if(!n&&G.isText(x))n=x;});G.Edit.focusLeaf(d,n,0,0);document.execCommand('insertText',false,'欢迎页新建后直接输入');return G.Render.plainText(d);})()");
+        Thread.sleep(300);
+        check("新建的空白文章可直接输入文字", txt != null && txt.contains("欢迎页新建后直接输入"), String.valueOf(txt));
+        // 关闭（提示不保存）→ 回到首页
+        app.js("G.App.closeDoc(G.App.active().id)");
+        Thread.sleep(550);
+        clickModalButton("不保存");
+        Thread.sleep(650);
+        JsonNode s2 = evalTree("({docs:G.App.docs.length,welcomeVisible:!document.getElementById('welcome').hidden})");
+        check("关闭最后一篇未保存文章：选择「不保存」后回到欢迎页", s2 != null && s2.path("docs").asInt() == 0 && s2.path("welcomeVisible").asBoolean(), String.valueOf(s2));
+        // 2) 首页状态下通过顶部菜单「文件 → 新建文章」
+        app.js("document.querySelector('#menubar [data-menu=\"file\"]').click()");
+        Thread.sleep(350);
+        app.js("(function(){var rows=document.querySelectorAll('#menuRoot .menu-row');for(var i=0;i<rows.length;i++){if(rows[i].textContent.indexOf('新建文章')>=0){rows[i].click();return;}}})()");
+        Thread.sleep(750);
+        JsonNode s3 = evalTree("({docs:G.App.docs.length,welcomeHidden:document.getElementById('welcome').hidden,tabs:document.querySelectorAll('#tabs .tab').length,editable:document.querySelectorAll('#paper [data-key][contenteditable]').length})");
+        check("首页状态下通过菜单「文件 → 新建文章」：欢迎页收起并进入编辑", s3 != null && s3.path("docs").asInt() == 1 && s3.path("welcomeHidden").asBoolean() && s3.path("tabs").asInt() == 1 && s3.path("editable").asInt() >= 1, String.valueOf(s3));
+        String id1 = activeId();
+        app.js("window.__genesisAPI.closeDoc(" + GenesisApp.jsStr(id1) + ")");
+        GenesisApp.projects.closedDoc(id1);
+        Thread.sleep(500);
+        // 3) 首页状态下 Ctrl+N
+        app.js("document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'n',code:'KeyN',keyCode:78,ctrlKey:true,bubbles:true,cancelable:true}))");
+        Thread.sleep(750);
+        JsonNode s4 = evalTree("({docs:G.App.docs.length,welcomeHidden:document.getElementById('welcome').hidden,tabs:document.querySelectorAll('#tabs .tab').length})");
+        check("首页状态下按 Ctrl+N 新建：欢迎页收起并出现新标签", s4 != null && s4.path("docs").asInt() == 1 && s4.path("welcomeHidden").asBoolean() && s4.path("tabs").asInt() == 1, String.valueOf(s4));
+        String id2 = activeId();
+        app.js("window.__genesisAPI.closeDoc(" + GenesisApp.jsStr(id2) + ")");
+        GenesisApp.projects.closedDoc(id2);
+        Thread.sleep(500);
+        // 4) 首页状态下「粘贴 HTML 源代码」转换为文章
+        app.js("document.querySelector('#welcome [data-wl=\"paste\"]').click()");
+        Thread.sleep(450);
+        app.js("(function(){var t=document.getElementById('pasteHtmlArea');t.value='<p style=\"color:#123456;font-size:16px;\">粘贴导入测试段落</p>';})()");
+        clickModalPrimary();
+        Thread.sleep(1300);
+        JsonNode s5 = evalTree("({docs:G.App.docs.length,welcomeHidden:document.getElementById('welcome').hidden,text:G.App.active()?G.Render.plainText(G.App.active()):''})");
+        check("首页粘贴 HTML 源代码转换：欢迎页收起并打开生成的文档", s5 != null && s5.path("docs").asInt() == 1 && s5.path("welcomeHidden").asBoolean() && s5.path("text").asText().contains("粘贴导入测试段落"), String.valueOf(s5));
+        closeAllModals();
+        shot("welcome-03-pasted-doc");
+        forceCloseActive();
+    }
+
     public int run() {
         int code = 0;
         String stage = env("GENESIS_SELFTEST_STAGE");
@@ -1446,6 +1502,7 @@ public final class AcceptanceRunner {
             else if ("ui".equals(stage)) stageUi();
             else if ("kbd".equals(stage)) stageKbd();
             else if ("robot".equals(stage)) stageRobot();
+            else if ("welcome".equals(stage)) stageWelcome();
             else if ("reopen".equals(stage)) stageReopen();
             else step("未知阶段 " + stage, false);
         } catch (Throwable e) {
