@@ -1,0 +1,28 @@
+# 构建输出
+target/
+dist/
+# 本地工具链与临时验收产物
+.toolchain/test-data/
+.toolchain/exe-data*/
+.toolchain/selftest-*/
+.toolchain/*.log
+.toolchain/*.zip
+# 打包产物（按需提交/发布）
+GenesisEditor-Portable/
+GenesisEditor-Setup-*.exe
+# IDE
+.idea/
+.vscode/
+*.iml
+# 系统
+Thumbs.db
+.DS_Store
+
+# 本地工具链（Maven/WiX，可重新下载或使用系统安装版本）
+.toolchain/
+# 验收证据（含真实样本文章截图/导出样例，仅保留在本地，不随仓库公开）
+docs/evidence/
+# 临时目录
+.tmp-remote/
+.ui-test/
+.final-test*/

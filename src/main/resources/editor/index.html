@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src genesis:; style-src genesis: 'unsafe-inline'; img-src genesis: data: blob:; frame-src genesis:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>起源图文编辑器</title>
+<link rel="stylesheet" href="genesis://app/css/ui.css">
+</head>
+<body>
+<div id="app">
+  <!-- 顶部栏：品牌、菜单、标题、保存/导出/复制 -->
+  <header id="topbar">
+    <div class="brand"><span class="brand-mark" id="brandMark"></span><span class="brand-name">起源图文</span><span class="brand-sub">Genesis Editor</span></div>
+    <nav id="menubar" aria-label="主菜单">
+      <button data-menu="file">文件</button>
+      <button data-menu="edit">编辑</button>
+      <button data-menu="insert">插入</button>
+      <button data-menu="view">视图</button>
+      <button data-menu="tools">工具</button>
+      <button data-menu="settings">设置</button>
+    </nav>
+    <div class="top-mid"><button id="titleBtn" title="点击修改网页标题（导出网页的 &lt;title&gt;）"><span id="shortTitle">起源图文编辑器</span></button></div>
+    <div class="top-right">
+      <button id="btnSave" class="btn ghost sm" title="保存工程 (Ctrl+S)"></button>
+      <button id="btnExport" class="btn outline sm" title="导出 (Ctrl+E)"></button>
+      <button id="btnWechat" class="btn primary sm" title="把带格式的正文复制到剪贴板，直接粘贴到公众号编辑器"></button>
+    </div>
+  </header>
+
+  <!-- 文档标签栏 -->
+  <div id="tabbar">
+    <div id="tabs" role="tablist"></div>
+    <button id="addTab" title="新建空白文章 (Ctrl+N)"></button>
+    <div class="tabbar-spacer"></div>
+    <div class="tabbar-tools">
+      <button id="btnPreview" class="tb-btn" title="纯阅读预览 (Ctrl+P)"></button>
+      <button id="btnFullPreview" class="tb-btn" title="全屏手机预览"></button>
+      <button id="btnSplit" class="tb-btn" title="编辑 + 手机预览双栏"></button>
+      <button id="btnSource" class="tb-btn" title="HTML 源代码模式"></button>
+    </div>
+  </div>
+
+  <!-- 主体三栏 -->
+  <div id="main">
+    <aside id="left">
+      <div id="leftTabs">
+        <button data-ltab="outline" class="active">目录</button>
+        <button data-ltab="gallery">图片 <span id="picCount" class="pill">0</span></button>
+        <button data-ltab="library">素材库</button>
+      </div>
+      <div id="listArea">
+        <div id="outline"></div>
+        <div id="gallery" hidden>
+          <div id="galleryBar" hidden></div>
+          <div id="thumbs"></div>
+        </div>
+        <div id="library" hidden></div>
+      </div>
+      <div class="left-foot"><button class="lnk" data-act="help">使用说明与快捷键</button><span class="ver" id="verTag"></span></div>
+    </aside>
+
+    <section id="center">
+      <div id="toolbar">
+        <button id="undoBtn" class="tb-btn" title="撤销 (Ctrl+Z)"></button>
+        <button id="redoBtn" class="tb-btn" title="重做 (Ctrl+Y)"></button>
+        <span class="tb-sep"></span>
+        <button id="btnAddText" class="tb-btn" title="插入正文段落"></button>
+        <button id="btnAddPic" class="tb-btn" title="插入图片"></button>
+        <button id="btnAddTable" class="tb-btn" title="插入表格"></button>
+        <span class="tb-sep"></span>
+        <button id="btnFind" class="tb-btn" title="查找 / 替换 (Ctrl+F / Ctrl+H)"></button>
+        <button id="btnCheck" class="tb-btn" title="发布前检查"></button>
+        <span class="tb-sep"></span>
+        <span class="tb-label">手机宽度</span>
+        <select id="width" title="预览纸张宽度">
+          <option value="320">320 px</option>
+          <option value="375">375 px</option>
+          <option value="390" selected>390 px</option>
+          <option value="414">414 px</option>
+          <option value="430">430 px</option>
+          <option value="680">680 px</option>
+          <option value="custom">自定义…</option>
+        </select>
+        <span class="tb-spacer"></span>
+        <button id="btnNavToggle" class="tb-btn" title="折叠 / 展开左侧栏"></button>
+      </div>
+
+      <div id="work">
+        <div id="scroller">
+          <div id="paper"></div>
+          <div id="endcap">— 文章末尾 · 以下为空白编辑区 —</div>
+        </div>
+        <div id="splitPane" hidden>
+          <div class="split-head"><span>手机预览</span><b id="splitW">390 px</b><span class="tip">只读 · 与左侧同步滚动</span></div>
+          <iframe id="previewFrame" title="手机预览" tabindex="-1"></iframe>
+        </div>
+        <div id="findBar" hidden>
+          <div class="find-row">
+            <input id="findInput" type="text" placeholder="查找…" autocomplete="off" spellcheck="false">
+            <span id="findCount"></span>
+            <button id="findPrev" class="icon-btn" title="上一个 (Shift+Enter)"></button>
+            <button id="findNext" class="icon-btn" title="下一个 (Enter)"></button>
+            <label class="chk"><input type="checkbox" id="findCase">区分大小写</label>
+            <button id="findClose" class="icon-btn" title="关闭 (Esc)"></button>
+          </div>
+          <div class="find-row" id="findReplaceRow" hidden>
+            <input id="replaceInput" type="text" placeholder="替换为…" autocomplete="off" spellcheck="false">
+            <button id="replaceOne" class="btn outline sm">替换</button>
+            <button id="replaceAll" class="btn outline sm">全部替换</button>
+            <span class="tip">全部替换可用 Ctrl+Z 一步撤销</span>
+          </div>
+        </div>
+        <div id="sourceView" hidden></div>
+        <div id="fullBar" hidden>
+          <span class="fb-label">全屏预览 · <b id="fbW">390 px</b></span>
+          <button class="btn outline sm" data-full="exit">退出全屏预览 (Esc)</button>
+        </div>
+      </div>
+    </section>
+
+    <aside id="right">
+      <div id="panelBar">
+        <button id="rootBtn" hidden title="返回文稿设置"></button>
+        <span id="panelTitle">文稿设置</span>
+        <button id="btnRightToggle" class="icon-btn" title="折叠右侧栏"></button>
+      </div>
+      <div id="inspector"></div>
+    </aside>
+  </div>
+
+  <!-- 状态栏 -->
+  <footer id="statusbar">
+    <span id="status"><i class="st-dot"></i><span id="saveText">就绪</span></span>
+    <span id="autosaveInfo" class="auto-info"></span>
+    <span class="spacer"></span>
+    <span>字数 <b id="words">0</b></span>
+    <span>图片 <b id="num">0</b></span>
+    <span>阅读约 <b id="readTime">1</b> 分钟</span>
+    <span>纸张 <b id="widthS">390</b> px</span>
+  </footer>
+</div>
+
+<div id="welcome" hidden></div>
+<div class="modal-root" id="modalRoot"></div>
+<div id="menuRoot"></div>
+<div id="toast" hidden></div>
+<div id="lightbox" hidden></div>
+<style id="articleCss"></style>
+
+<script src="genesis://app/js/icons.js"></script>
+<script src="genesis://app/js/util.js"></script>
+<script src="genesis://app/js/bridge.js"></script>
+<script src="genesis://app/js/runs.js"></script>
+<script src="genesis://app/js/model.js"></script>
+<script src="genesis://app/js/render.js"></script>
+<script src="genesis://app/js/edit.js"></script>
+<script src="genesis://app/js/cmd.js"></script>
+<script src="genesis://app/js/images.js"></script>
+<script src="genesis://app/js/tables.js"></script>
+<script src="genesis://app/js/chapters.js"></script>
+<script src="genesis://app/js/layouts.js"></script>
+<script src="genesis://app/js/inspector.js"></script>
+<script src="genesis://app/js/panels.js"></script>
+<script src="genesis://app/js/findreplace.js"></script>
+<script src="genesis://app/js/exportui.js"></script>
+<script src="genesis://app/js/check.js"></script>
+<script src="genesis://app/js/diff.js"></script>
+<script src="genesis://app/js/versions.js"></script>
+<script src="genesis://app/js/templates.js"></script>
+<script src="genesis://app/js/source.js"></script>
+<script src="genesis://app/js/ai.js"></script>
+<script src="genesis://app/js/app.js"></script>
+</body>
+</html>
