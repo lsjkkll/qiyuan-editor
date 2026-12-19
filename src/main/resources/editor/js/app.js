@@ -4,9 +4,11 @@
   const U = G.util, S = U.style;
   const App = {
     docs: [], activeId: null, activeChapter: 0,
-    splitOn: false, fullPreview: false, sourceOn: false,
+    splitOn: false, fullPreview: false,
+    // 源代码模式是否打开：单一状态来源（委托 G.Source），不再单独维护一份布尔值
+    get sourceOn() { return !!(G.Source && G.Source.isOpen && G.Source.isOpen()); },
     leftCollapsed: false, rightCollapsed: false,
-    settings: {}, appInfo: { version: '1.0.1' }, lastMenu: '',
+    settings: {}, appInfo: { version: '1.0.2' }, lastMenu: '',
     pvReady: false, pvScrollGuard: null, _scrollRaf: 0, _pvTimer: null
   };
   const $ = G.$;
@@ -18,6 +20,14 @@
   // 文档注册 / 激活 / 关闭
   // ============================================================
   App.openDocBundle = function (bundle) {
+    // 源代码模式有未应用的修改时：先让用户选择继续编辑 / 放弃 / 应用，再继续打开
+    if (App.sourceOn && !G.Source.promptApplyBeforeLeave(() => App.openDocBundle(bundle), () => {
+      // 用户选择继续编辑：宿主侧刚为该文件注册的会话不再需要（已存在的标签绝不能清理）
+      try {
+        const nid = bundle && bundle.meta && bundle.meta.docId;
+        if (nid && !App.docs.some(d => d.id === nid)) G.Bridge.closedDoc(nid);
+      } catch (e) { }
+    })) return null;
     const model = bundle.doc;
     const doc = G.Model.createDocFromModel(model, {
       assets: bundle.assets || {},
@@ -26,11 +36,18 @@
       state: Object.assign({ paperWidth: App.settings.defaultWidth || 390, scrollY: 0, selectionId: null, mode: 'edit' }, bundle.state || {})
     });
     doc.dirty = !!doc.meta.dirty;
+    doc.rev = 0;
     doc.saveStatus = doc.meta.filePath ? 'saved' : 'new';
     doc.meta.sourceType = doc.meta.sourceType || 'blank';
     const existing = App.docs.findIndex(d => d.id === doc.id);
-    if (existing >= 0) App.docs.splice(existing, 1, doc); else App.docs.push(doc);
-    // 清理本地上次残留的草稿恢复标记：由 Java 负责
+    if (existing >= 0) {
+      const ex = App.docs[existing];
+      // 同一文档已在标签中打开：绝不静默替换（尤其原标签有未保存修改时），切换到已有标签
+      activate(ex.id, false);
+      U.toast('该文章已在标签页中打开，已切换到原标签', false, 2600);
+      return ex;
+    }
+    App.docs.push(doc);
     activate(doc.id, true);
     if (bundle.report && doc.meta.showReport) setTimeout(() => G.App.showImportReport(bundle.report, doc), 120);
     if (doc.meta.showReport && !doc.meta.isRecovery && G.Versions && G.Versions.onImported && (doc.meta.sourceType === 'html' || doc.meta.sourceType === 'legacy' || doc.meta.sourceType === 'zip' || doc.meta.sourceType === 'paste'))
@@ -42,6 +59,7 @@
     App.docs.push(doc);
     doc.assets = {}; doc.editorCss = ''; doc.meta = { docId: doc.id, sourceType: 'blank', filePath: null };
     doc.state.paperWidth = App.settings.defaultWidth || 390;
+    doc.rev = 0;
     doc.saveStatus = 'new'; doc.dirty = true;
     G.Bridge.call('registerDoc', [doc.id, doc.title]);
     activate(doc.id, true);
@@ -50,15 +68,20 @@
   };
 
   App.newBlankDoc = function () {
+    if (App.sourceOn && !G.Source.promptApplyBeforeLeave(App.newBlankDoc)) return null;
     const doc = G.Model.createBlank();
     return App.registerBlankDoc(doc);
   };
 
   function activate(id, fresh) {
     const doc = App.docs.find(d => d.id === id);
-    if (!doc) return;
+    if (!doc) return false;
     const prev = active();
-    if (prev && prev.id !== id) saveUiState(prev);
+    if (prev && prev.id !== id) {
+      // 源代码模式有未应用修改时：先让用户选择继续编辑 / 放弃 / 应用，再继续切换
+      if (App.sourceOn && !G.Source.promptApplyBeforeLeave(() => activate(id, fresh))) { updateTabs(); return false; }
+      saveUiState(prev);
+    }
     App.activeId = id;
     // 任何方式激活文档（欢迎页新建 / 菜单新建 / Ctrl+N / 粘贴导入 / 打开文件）都要收起欢迎页
     App.hideWelcome();
@@ -77,6 +100,9 @@
     G.Chrome.updateAll();
     pushPreviewFull();
     App.historyButtons();
+    // 打开即为未保存状态的文档（导入/恢复）也安排一次自动保存草稿
+    if (doc.dirty) scheduleAutosave(doc);
+    return true;
   }
   App.activateDoc = activate;
 
@@ -87,14 +113,20 @@
   }
   App.saveUiState = saveUiState;
 
-  App.closeDoc = async function (id) {
+  App.closeDoc = async function (id, opts) {
     const doc = App.docs.find(d => d.id === id);
     if (!doc) return true;
-    if (App.activeId !== id) activate(id);
+    // 源代码模式有未应用修改时：先让用户选择继续编辑 / 放弃 / 应用，再继续关闭
+    if (App.sourceOn && !G.Source.promptApplyBeforeLeave(() => App.closeDoc(id, opts))) return false;
+    if (opts && opts.force) { App.docs = App.docs.filter(d => d.id !== id); if (doc._autosaveTimer) { clearTimeout(doc._autosaveTimer); doc._autosaveTimer = null; } G.Bridge.closedDoc(id); App.activeId = null; if (App.docs.length) activate(App.docs[App.docs.length - 1].id, true); return true; }
+    if (doc.imageJobs && doc.imageJobs.size) { U.toast('正在处理图片，请稍后关闭'); return false; }
+    if (doc._writes && doc._writes.length) { U.toast('正在写入，请完成后再关闭'); return false; }
+    if (App.activeId !== id) { activate(id); if (App.activeId !== id) return false; }
     if (doc.state.mode === 'read') App.setMode('edit');
     if (doc.exportTimer) { clearTimeout(doc.exportTimer); doc.exportTimer.cancel && doc.exportTimer.cancel(); }
     const ok = await confirmDiscardIfDirty(doc, '关闭');
-    if (!ok) return false;
+    if (!ok || doc.dirty || (doc._writes && doc._writes.length)) return false;
+    if (doc._autosaveTimer) { clearTimeout(doc._autosaveTimer); doc._autosaveTimer = null; }
     await G.Versions && G.Versions.autoSnapshotBeforeClose && G.Versions.autoSnapshotBeforeClose(doc);
     App.docs = App.docs.filter(d => d.id !== id);
     G.Bridge.closedDoc(id);
@@ -120,47 +152,121 @@
       });
     });
     if (choice === 'cancel') return false;
-    if (choice === 'discard') { doc.dirty = false; return true; }
+    if (choice === 'discard') {
+      // 有写入在途时先等它结束，避免刚丢弃内容又被迟到的保存/草稿写回或误报状态
+      if (doc._writes && doc._writes.length) {
+        await Promise.all(doc._writes.map(job => job.promise));
+        if (doc._writes && doc._writes.length) return false;
+      }
+      doc.dirty = false;
+      return true;
+    }
     const saved = await App.saveDoc(doc, false);
     return saved;
   }
   App.confirmDiscardIfDirty = confirmDiscardIfDirty;
 
   // ============================================================
-  // 保存
+  // 保存（每篇文档单一写队列：手动保存与自动草稿串行执行）
   // ============================================================
-  App.saveDoc = function (doc, saveAs) {
-    return new Promise(resolve => {
-      doc._saveResolvers = doc._saveResolvers || [];
-      doc._saveResolvers.push(resolve);
-      doc.saveStatus = 'saving';
-      updateStatus();
-      G.Bridge.saveDoc(doc.id, !!saveAs);
-    });
-  };
+  // 同一篇文档的“保存工程”和“自动写入草稿”共用一条队列：同一时刻只允许一个写入请求在途，
+  // 草稿不会越过正在进行的保存，保存也不会与草稿并发写盘。每个请求带唯一 id，宿主回执原样带回，
+  // 过期、重复或不属于当前请求的回执一律忽略。
+  let writeSeq = 0;
+  function truthy(v) { return v === true || v === 'true'; }
+  function draftStateJson(doc) {
+    return JSON.stringify({ scrollY: App.activeId === doc.id ? G.scrollY() : (doc.state.scrollY || 0), paperWidth: doc.state.paperWidth || 390, selected: doc.selected, mode: doc.state.mode });
+  }
+  function enqueueWrite(doc, draft, saveAs) {
+    if (!doc || !App.docs.includes(doc)) return Promise.resolve(false);
+    const queue = doc._writes || (doc._writes = []);
+    const last = queue[queue.length - 1];
+    // 同一版本的同类型写入已在排队：复用同一个 Promise，避免重复写盘
+    if (last && last.draft === draft && !saveAs && !last.saveAs && (queue.length > 1 || last.rev === (doc.rev || 0))) return last.promise;
+    const job = { draft, saveAs, id: 'w' + (++writeSeq), rev: doc.rev || 0 };
+    job.promise = new Promise(resolve => { job.resolve = resolve; });
+    queue.push(job);
+    if (queue.length === 1) startWrite(doc);
+    return job.promise;
+  }
+  function startWrite(doc) {
+    const job = doc._writes[0];
+    if (!job) return;
+    if (!App.docs.includes(doc) || (job.draft && !doc.dirty)) { finishWrite(doc, job, job.draft ? !doc.dirty : false); return; }
+    job.rev = doc.rev || 0;
+    try {
+      let accepted;
+      if (job.draft) {
+        if (doc._autosaveTimer) { clearTimeout(doc._autosaveTimer); doc._autosaveTimer = null; }
+        doc.autoStatus = 'saving';
+        accepted = G.Bridge.autosave(doc.id, G.Model.serialize(doc), draftStateJson(doc), job.id);
+      } else {
+        doc.saveStatus = 'saving';
+        job.snapshot = G.Model.serialize(doc);   // 本次实际写入的内容快照（用于历史版本）
+        accepted = G.Bridge.saveDoc(doc.id, !!job.saveAs, job.id);
+      }
+      if (!truthy(accepted) && doc._writes[0] === job) throw new Error('保存服务未响应，请重试');
+      if (doc === active()) updateStatus();
+    } catch (error) {
+      receiveWrite(doc.id, job.draft, false, '', (error && error.message) || String(error), job.id);
+    }
+  }
+  function finishWrite(doc, job, ok) {
+    const q = doc._writes || [];
+    if (q[0] === job) q.shift(); else { const i = q.indexOf(job); if (i >= 0) q.splice(i, 1); }
+    try { job.resolve(ok); } catch (e) { }
+    if (q.length) Promise.resolve().then(() => startWrite(doc));
+  }
+  function receiveWrite(docId, draft, ok, value, error, id) {
+    const doc = App.docs.find(d => d.id === docId);
+    const job = doc && doc._writes && doc._writes[0];
+    if (!doc || !job || job.id !== id || job.draft !== draft) return;   // 过期 / 重复 / 不匹配的回执
+    const current = job.rev === (doc.rev || 0);
+    try {
+      if (draft) {
+        if (ok) {
+          doc.autoSavedAt = value; doc.autoError = ''; doc._draftErrShown = false;
+          // 草稿对应的是写入时刻的内容；如果之后又有新输入，回到“等待下一次自动保存”状态
+          doc.autoStatus = current ? 'saved' : 'pending';
+        } else {
+          doc.autoStatus = 'error';
+          doc.autoError = error || '未知错误';
+          if (!doc._draftErrShown) { doc._draftErrShown = true; U.toast('草稿自动保存失败：' + doc.autoError + '（点击底部状态栏可重试）', true, 5200); }
+        }
+      } else {
+        if (ok && value) { doc.meta.filePath = value; doc.meta.fileName = String(value).split(/[\\/]/).pop(); }
+        if (!ok) doc.saveStatus = 'dirty';
+        else doc.saveStatus = doc.meta.filePath ? 'saved' : 'new';
+        if (ok && current) {
+          // 只有“保存的内容版本”仍是当前版本时才能清除未保存标记；
+          // 保存期间继续输入的文字保持 dirty，并等待排队中的下一次保存（或稍后自动写入草稿 / 再次 Ctrl+S）
+          doc.dirty = false; doc.autoStatus = ''; doc.autoError = '';
+          doc.savedTime = U.nowStr();
+          if (doc._autosaveTimer) { clearTimeout(doc._autosaveTimer); doc._autosaveTimer = null; }
+          U.toast('已保存工程：' + String(value || '').split(/[\\/]/).pop(), false, 2600);
+        } else if (ok) {
+          doc.dirty = true; doc.autoStatus = 'pending';
+          scheduleAutosave(doc);
+          U.toast('已保存（不含保存期间的新修改）；当前还有更新的内容尚未保存，可稍候自动写入草稿，或再按一次 Ctrl+S', true, 4200);
+        } else if (error) U.toast('保存失败：' + error, true, 5000);
+        // 历史版本记录“实际写入的内容快照”：即使保存期间又继续输入，也不会把未写入的修改记进版本
+        if (ok && G.Versions) { try { G.Versions.onSaved(doc, job.snapshot); } catch (e) { } }
+      }
+      if (doc === active()) G.Chrome.updateAll(); else updateTabs();
+    } finally {
+      finishWrite(doc, job, ok && current);
+      if (ok && doc.dirty && !(doc._writes && doc._writes.length)) scheduleAutosave(doc);
+    }
+  }
+  App.saveDoc = (doc, saveAs) => enqueueWrite(doc, false, saveAs);
   App.saveActive = function (saveAs) {
     const doc = active();
     if (!doc) return;
-    if (App.sourceOn && G.Source && G.Source.promptApplyBeforeLeave() === false) return;
+    if (App.sourceOn && !G.Source.promptApplyBeforeLeave(() => App.saveActive(saveAs))) return;
     return App.saveDoc(doc, saveAs);
   };
-  App.onSaveResult = function (docId, ok, path, error) {
-    const doc = App.docs.find(d => d.id === docId);
-    if (!doc) return;
-    const resolvers = doc._saveResolvers || []; doc._saveResolvers = [];
-    if (ok) {
-      doc.dirty = false; doc.saveStatus = 'saved';
-      if (path) doc.meta.filePath = path;
-      resolvers.forEach(r => r(true));
-      U.toast('已保存工程：' + String(path || '').split(/[\\/]/).pop(), false, 2600);
-    } else {
-      doc.saveStatus = doc.meta.filePath ? 'saved' : 'new';
-      if (error) U.toast('保存失败：' + error, true, 5000);
-      resolvers.forEach(r => r(false));
-    }
-    if (ok && G.Versions && G.Versions.onSaved) { try { G.Versions.onSaved(doc); } catch (e) { } }
-    if (App.activeId === docId) G.Chrome.updateAll();
-  };
+  App.onSaveResult = (docId, ok, path, error, id) => receiveWrite(docId, false, ok === true || ok === 'true', path || '', error || '', id);
+  App.onAutosaveResult = (docId, ok, timeText, error, id) => receiveWrite(docId, true, ok === true || ok === 'true', timeText || '', error || '', id);
 
   // ============================================================
   // 自动保存
@@ -171,39 +277,34 @@
     const delay = Math.max(300, App.settings.autosaveDelay || 1000);
     doc._autosaveTimer = setTimeout(() => { doc._autosaveTimer = null; runAutosave(doc); }, delay);
   }
+  /** 把草稿写入排入写队列（不阻塞调用方）；返回的 Promise 在草稿实际写完（或失败）后 resolve */
   function runAutosave(doc) {
-    if (!doc.dirty || !App.docs.includes(doc)) return;
-    const state = JSON.stringify({ scrollY: App.activeId === doc.id ? G.scrollY() : (doc.state.scrollY || 0), paperWidth: doc.state.paperWidth || 390, selected: doc.selected, mode: doc.state.mode });
-    doc.autoStatus = 'saving';
-    G.Bridge.autosave(doc.id, G.Model.serialize(doc), state);
-    if (App.activeId === doc.id) updateStatus();
+    if (!doc || !App.docs.includes(doc)) return Promise.resolve(false);
+    return enqueueWrite(doc, true, false);
   }
   App.runAutosave = runAutosave;
-  App.onAutosaveResult = function (docId, ok, timeText, error) {
-    const doc = App.docs.find(d => d.id === docId);
-    if (!doc) return;
-    doc.autoStatus = ok ? 'saved' : 'error';
-    if (ok) doc.autoSavedAt = timeText;
-    if (App.activeId === docId) updateStatus();
-  };
+  /** 立即写入一次草稿并等待宿主完成（退出“保留草稿并退出”时使用） */
+  function flushDraft(doc) { return enqueueWrite(doc, true, false); }
+  App.flushDraft = flushDraft;
 
   // ============================================================
   // 变更通知
   // ============================================================
   App.onDocChanged = function (doc, kind) {
     doc.dirty = true;
+    doc.rev = (doc.rev || 0) + 1;   // 内容版本号：保存回调据此判断保存期间是否又有新修改
+    // 只有已成功保存的草稿状态会回到“等待下一次自动保存”；失败状态保持可见，直到重试成功或再次保存成功
+    if (doc.autoStatus === 'saved') doc.autoStatus = 'pending';
     if (App.activeId === doc.id) {
-      if (!App._statsTimer) App._statsTimer = U.debounce(() => { if (App.active()) { G.Chrome.updateStats(); G.ChartsNothing && 0; } }, 120);
+      if (!App._statsTimer) App._statsTimer = U.debounce(() => { if (App.active()) G.Chrome.updateStats(); }, 120);
       App._statsTimer();
       updateStatus();
-      updateTabs();
       scheduleAutosave(doc);
       if (kind !== 'meta' && G.Panels) {
         if (kind === 'structure') { G.Panels.drawOutline(); G.Panels.drawGallery(); }
         if (kind === 'assets') { G.Panels.drawGallery(); }
       }
-      if (kind === 'meta') { G.Chrome.updateTitle(); updateTabs(); }
-      if (G.Inspector && kind === 'structure') { /* inspector 自行刷新 */ }
+      if (kind === 'meta') G.Chrome.updateTitle();
       schedulePreview(kind);
       if (G.Bridge.available) G.Bridge.docDirty(doc.id, kind);
     } else {
@@ -251,15 +352,17 @@
     const st = $('status'), txt = $('saveText'), info = $('autosaveInfo');
     if (!doc) { if (txt) txt.textContent = '就绪'; if (info) info.textContent = ''; return; }
     let text = '', warn = false, auto = '';
-    if (doc.saveStatus === 'saving') { text = '正在保存…'; }
+    const moreQueued = (doc._writes && doc._writes.length > 1);
+    if (doc.saveStatus === 'saving') { text = moreQueued ? '正在保存…（还有新的修改等待保存）' : '正在保存…'; }
     else if (!doc.dirty && doc.meta.filePath) { text = '已保存到工程 · ' + (doc.savedTime || U.nowStr()); auto = '工程已保存'; }
+    else if (doc.autoStatus === 'error') { text = '草稿自动保存失败，点击此处重试'; warn = true; auto = '草稿保存失败：' + (doc.autoError || ''); }
     else if (doc.autoStatus === 'saving') { text = '正在自动保存草稿…'; auto = '自动保存中…'; }
     else if (doc.autoStatus === 'saved') { text = '草稿已自动保存 · ' + (doc.autoSavedAt || U.nowStr()); warn = false; auto = '草稿已自动保存 ' + (doc.autoSavedAt || ''); }
     else if (doc.saveStatus === 'new' && doc.dirty) { text = '新文章 · 尚未保存工程'; auto = ''; }
     else if (doc.dirty) { text = '有未保存的修改'; auto = ''; }
     else { text = '就绪'; }
     if (txt) txt.textContent = text;
-    if (st) { st.classList.toggle('warn', warn); st.title = text; }
+    if (st) { st.classList.toggle('warn', warn); st.classList.toggle('clickable', doc.autoStatus === 'error'); st.title = text + (doc.autoStatus === 'error' ? '（点击重试保存草稿）' : ''); }
     if (info) info.textContent = auto;
   }
   App.updateStatus = updateStatus;
@@ -281,13 +384,14 @@
     const pv = $('btnPreview'); if (pv) pv.classList.toggle('active', !!(read || App.fullPreview));
     const sp = $('btnSplit'); if (sp) sp.classList.toggle('active', !!App.splitOn);
     const fp = $('btnFullPreview'); if (fp) fp.classList.toggle('active', !!App.fullPreview);
-    const src = $('btnSource'); if (src) src.classList.toggle('active', !!App.sourceOn);
+    const src = $('btnSource'); if (src) src.classList.toggle('active', !!(G.Source && G.Source.isOpen ? G.Source.isOpen() : App.sourceOn));
     document.body.classList.toggle('split-on', !!App.splitOn);
     document.body.classList.toggle('fullpreview', !!App.fullPreview);
     const sp2 = $('splitPane'); if (sp2) sp2.hidden = !App.splitOn;
     const fpBar = $('fullBar'); if (fpBar) fpBar.hidden = !App.fullPreview;
   }
 
+  App.refreshModeButtons = updateModeButtons;
   App.historyButtons = function () {
     const doc = active();
     const u = $('undoBtn'), r = $('redoBtn');
@@ -367,7 +471,7 @@
   App.setMode = function (mode) {
     const doc = active();
     if (!doc) return;
-    if (App.sourceOn) { G.Source.close(); }
+    if (App.sourceOn && !G.Source.promptApplyBeforeLeave(() => App.setMode(mode))) return;
     if (App.fullPreview && mode !== 'full') { App.fullPreview = false; }
     const target = mode === 'full' ? 'read' : mode;
     stayHere(() => {
@@ -549,7 +653,7 @@
       '<button class="btn outline big" data-wl="new">' + G.icon('docPlus', 18) + ' 新建空白文章</button>' +
       '<button class="btn outline big" data-wl="paste">' + G.icon('code', 18) + ' 粘贴 HTML 源代码</button>' +
       '</div>' +
-      '<p class="tip">支持：普通 HTML、内嵌 Base64 图片文章、HTML + 图片文件夹、ZIP 压缩包、微信公众号排版 HTML、旧版起源图文编辑器文件（.html / .geditor）。也可以把文件直接拖进窗口。</p>' +
+      '<p class="tip">支持：普通 HTML、内嵌 Base64 图片文章、HTML + 图片文件夹、ZIP 压缩包、微信公众号排版 HTML、旧版起源图文编辑器文件（.html / .geditor）。也可以把文件拖到 GenesisEditor.exe 图标上，或作为命令行参数打开。</p>' +
       (recents.length ? '<h4 class="wl-h">最近打开</h4><div class="wl-recents">' + recents.slice(0, 8).map(r => '<button class="wl-recent" data-wl-open="' + G.esc(r.path) + '">' + G.icon('recent', 15) + '<span class="wl-name">' + G.esc(r.name) + '</span><span class="wl-dir">' + G.esc(r.dir || '') + '</span></button>').join('') + '</div>' : '') +
       '</div>';
     w.hidden = false;
@@ -647,7 +751,7 @@
     U.modal({
       title: '使用说明', wide: true,
       html:
-        '<h4 class="rep-h">导入文章</h4><p>点击「文件 → 打开文件」、按 Ctrl + O，或把 HTML / ZIP / .geditor 文件直接拖进窗口。旧版起源图文编辑器的单文件 HTML 会被自动识别并取出文章数据与图片，不会加载其中的脚本或界面。</p>' +
+        '<h4 class="rep-h">导入文章</h4><p>点击「文件 → 打开文件」、按 Ctrl + O，或把 HTML / ZIP / .geditor 文件拖到 GenesisEditor.exe 图标上打开。旧版起源图文编辑器的单文件 HTML 会被自动识别并取出文章数据与图片，不会加载其中的脚本或界面。</p>' +
         '<h4 class="rep-h">修改文章</h4><p>点击段落、标题或表格单元格直接输入，按 Enter 分段，Shift + Enter 段内换行，在段首按 Backspace 可与上一段合并。拖选一段文字后，右侧「文字」设置只作用于选中的文字；未选中文字时作用于整段。按住 Shift 点击另一段，或直接拖选跨段文字，可批量设置多个段落。</p>' +
         '<h4 class="rep-h">整理图片</h4><p>点击图片可替换、裁剪、压缩、调整宽度、圆角、上下间距和说明。左侧「图片」栏中点击定位，拖动缩略图交换位置，按住 Ctrl 多选后可以一键组合排版（两张并排、三张并排、四宫格、九宫格、左图右文等）。删除文章内图片不会删除电脑上的原始文件。</p>' +
         '<h4 class="rep-h">保存与恢复</h4><p>按 Ctrl + S 保存为 .geditor 工程文件（包含全部图片，可拷走继续编辑）；Ctrl + Shift + S 另存为。编辑后约 1 秒自动保存草稿，异常关闭后重新打开软件会提示恢复。</p>' +
@@ -657,11 +761,14 @@
   };
 
   App.showAbout = function () {
-    const info = App.appInfo || {};
+    const info = Object.assign({}, App.appInfo || {}, (G.Bridge && G.Bridge.getAppInfo ? G.Bridge.getAppInfo() : null) || {});
+    const build = [];
+    if (info.buildTime) build.push('构建于 ' + info.buildTime);
+    if (info.gitCommit && info.gitCommit !== 'dev') build.push('提交 ' + info.gitCommit);
     U.modal({
       title: '关于起源图文编辑器',
-      html: '<div style="text-align:center;padding:6px 0 14px">' + G.brandSvg(56) + '<h3 style="margin:10px 0 4px">起源图文编辑器 Genesis Editor</h3><p class="tip">版本 ' + G.esc(info.version || '1.0.0') + ' · 华东交通大学 Genesis 起源智能车队</p></div>' +
-        '<p class="tip">完全本地运行的微信公众号图文可视化编辑器：无需注册登录，核心编辑功能无需联网，不向外部服务器发送任何数据。</p>' +
+      html: '<div style="text-align:center;padding:6px 0 14px">' + G.brandSvg(56) + '<h3 style="margin:10px 0 4px">起源图文编辑器 Genesis Editor</h3><p class="tip">版本 ' + G.esc(info.version || '1.0.2') + ' · 华东交通大学 Genesis 起源智能车队' + (build.length ? '<br>' + G.esc(build.join(' · ')) : '') + '</p></div>' +
+        '<p class="tip">完全本地运行的微信公众号图文可视化编辑器：无需注册登录；不包含遥测，不上传任何内容（仅检查更新时访问 GitHub 公共接口，可在设置中关闭）。</p>' +
         '<p class="tip">技术架构：Java 21 + JavaFX WebView（界面与编辑内核为 HTML / CSS / JavaScript），Jsoup 解析 HTML，Jackson 处理 JSON，PDFBox 导出 PDF。</p>' +
         '<p class="tip">数据目录：' + G.esc(info.dataDir || '') + '</p>'
     });
@@ -680,12 +787,14 @@
       buttons: [{ label: '取消', cls: 'outline' }, { label: '保存设置', cls: 'primary', onClick: (api) => {
           const next = Object.assign({}, App.settings, {
             defaultWidth: +api.body.querySelector('#setWidth').value,
-            autosaveDelay: Math.max(300, +api.body.querySelector('#setAutosave').value || 1000),
+            autosaveDelay: Math.min(10000, Math.max(300, Math.round(+api.body.querySelector('#setAutosave').value || 1000))),
             exportQuality: +api.body.querySelector('#setQuality').value,
             autoCheckUpdate: api.body.querySelector('#setAutoUpdate').checked
           });
+          // 宿主先把设置原子写入磁盘，成功后才更新界面内存状态；失败时保持对话框打开并提示
+          if (!G.Bridge.setSettings(JSON.stringify(next))) { U.toast('设置写入失败，请检查数据目录的权限和剩余空间', true, 5000); return false; }
           App.settings = next;
-          G.Bridge.setSettings(JSON.stringify(next));
+          App.docs.filter(d => d.dirty).forEach(scheduleAutosave);
           U.toast('设置已保存');
         } }]
     });
@@ -722,7 +831,7 @@
       if (key === 'escape') {
         if (App.fullPreview) { e.preventDefault(); App.toggleFullPreview(); return; }
         if (G.Find && G.Find.isOpen()) { e.preventDefault(); G.Find.close(); return; }
-        if (App.sourceOn) { e.preventDefault(); G.Source.close(); return; }
+        if (G.Source && G.Source.isOpen && G.Source.isOpen()) { e.preventDefault(); if (G.Source.cancel) G.Source.cancel(); else G.Source.close(); return; }
         if (doc && doc.painter && doc.painter.active) { doc.painter = null; G.Inspector.render(); return; }
         if (doc && doc.state.mode === 'read' && !App.splitOn) { e.preventDefault(); App.setMode('edit'); return; }
         U.closeMenus();
@@ -735,14 +844,20 @@
       if (ctrl && K('o')) { e.preventDefault(); G.Bridge.openFileDialog(); return; }
       if (!doc) return;
       const typing = isTypingTarget(e.target);
-      if (ctrl && K('s')) { e.preventDefault(); App.saveActive(e.shiftKey); return; }
+      if (ctrl && K('s')) {
+        e.preventDefault();
+        // 源代码框内按 Ctrl+S 只在这里处理一次：先把源码应用到文章，再保存工程
+        if (App.sourceOn && e.target === $('srcArea') && !G.Source.apply()) return;
+        App.saveActive(e.shiftKey);
+        return;
+      }
       if (ctrl && K('e')) { e.preventDefault(); G.ExportUI.open(); return; }
       if (ctrl && K('w')) { e.preventDefault(); App.closeDoc(doc.id); return; }
       if (ctrl && K('p')) { e.preventDefault(); App.setMode(doc.state.mode === 'read' ? 'edit' : 'read'); return; }
       if (ctrl && isPlus) { e.preventDefault(); App.nudgeWidth(20); return; }
       if (ctrl && isMinus) { e.preventDefault(); App.nudgeWidth(-20); return; }
       if (typing) return;
-      if (App.sourceOn) return;
+      if (G.Source && G.Source.isOpen && G.Source.isOpen()) return;
       if (ctrl && (K('z') || K('y'))) { e.preventDefault(); G.Model[K('y') || e.shiftKey ? 'redo' : 'undo'](doc); return; }
       if (ctrl && K('b')) { e.preventDefault(); G.Cmd.run('bold'); return; }
       if (ctrl && K('i')) { e.preventDefault(); G.Cmd.run('italic'); return; }
@@ -782,6 +897,7 @@
     $('tabs').addEventListener('auxclick', e => { const tab = e.target.closest('.tab'); if (tab && e.button === 1) { e.preventDefault(); App.closeDoc(tab.dataset.doc); } });
     $('addTab').addEventListener('click', () => App.newBlankDoc());
 
+    $('status').addEventListener('click', () => { const d = active(); if (d && d.autoStatus === 'error') { U.toast('正在重试保存草稿…', false, 1800); runAutosave(d); } });
     $('undoBtn').addEventListener('click', () => { const d = active(); if (d) G.Model.undo(d); });
     $('redoBtn').addEventListener('click', () => { const d = active(); if (d) G.Model.redo(d); });
     $('btnAddText').addEventListener('click', () => G.Cmd.run('addText'));
@@ -838,13 +954,35 @@
   // ============================================================
   // 宿主 API（Java 调用）
   // ============================================================
+  /** 图片结果投递：仅当任务仍在途、目标位置一致且目标节点未被替换时，才把结果应用到发起请求的文档 */
+  function deliverImage(multi, action, data, docId, target, job) {
+    const doc = App.docs.find(d => d.id === docId);
+    const pending = doc && doc.imageJobs && doc.imageJobs.get(job);
+    if (!pending || pending.target !== (target || '')) return;
+    doc.imageJobs.delete(job);
+    if (target && (!pending.node || doc.nodes.get(target) !== pending.node)) {
+      U.toast('原图片位置已变化，请重新选择插入位置', true);
+      return;
+    }
+    let parsed = data;
+    try { if (typeof data === 'string') parsed = JSON.parse(data); } catch (e) { console.error(e); return; }
+    const receive = multi ? G.Images.onImagesChosen : G.Images.onImageChosen;
+    try { receive(doc, action, parsed, target || '', pending.chapter); } catch (e) { console.error(e); }
+  }
+
   function installApi() {
     window.__genesisAPI = {
       boot(json) {
         try {
           const info = typeof json === 'string' ? JSON.parse(json) : (json || {});
-          App.appInfo = info.appInfo || App.appInfo;
-          App.settings = info.settings || {};
+          // 宿主 settings.jsonWithInfo 返回的是平铺对象（defaultWidth/autosaveDelay/exportQuality/autoCheckUpdate… + dataDir/appVersion）
+          const st = (info.settings && typeof info.settings === 'object') ? info.settings : info;
+          App.settings = Object.assign({}, App.settings || {}, st);
+          App.appInfo = Object.assign({}, App.appInfo, info.appInfo || {}, {
+            version: (info.appInfo && info.appInfo.version) || info.appVersion || info.version || App.appInfo.version,
+            dataDir: info.dataDir || (info.appInfo && info.appInfo.dataDir) || ''
+          });
+          const ver = $('verTag'); if (ver) ver.textContent = 'v' + App.appInfo.version;
         } catch (e) { console.error(e); }
       },
       openDoc(json) {
@@ -857,22 +995,21 @@
       },
       closeDoc(docId) { const i = App.docs.findIndex(d => d.id === docId); if (i >= 0) { App.docs.splice(i, 1); if (App.activeId === docId) { if (App.docs.length) activate(App.docs[App.docs.length - 1].id, true); else { App.activeId = null; App.showWelcome(); } } } },
       activateDoc(docId) { activate(docId); },
-      onSaveResult(docId, ok, path, error) { App.onSaveResult(docId, ok === true || ok === 'true', path || '', error || ''); },
-      onAutosaveResult(docId, ok, timeText, error) { App.onAutosaveResult(docId, ok === true || ok === 'true', timeText || '', error || ''); },
-      onImageChosen(action, metaJson) {
-        const doc = active(); if (!doc) return;
-        try { const meta = typeof metaJson === 'string' ? JSON.parse(metaJson) : metaJson; G.Images.onImageChosen(doc, action, meta); } catch (e) { console.error(e); }
-      },
-      onImagesChosen(action, metasJson) {
-        const doc = active(); if (!doc) return;
-        try { const metas = typeof metasJson === 'string' ? JSON.parse(metasJson) : metasJson; G.Images.onImagesChosen(doc, action, metas); } catch (e) { console.error(e); }
-      },
-      onRemoteImage(docId, nodeId, payloadJson) {
-        const doc = App.docs.find(d => d.id === docId); if (!doc) return;
+      onSaveResult(docId, ok, path, error, id) { App.onSaveResult(docId, ok, path || '', error || '', id); },
+      onAutosaveResult(docId, ok, timeText, error, id) { App.onAutosaveResult(docId, ok, timeText || '', error || '', id); },
+      onImageChosen(docId, action, metaJson, target, job) { deliverImage(false, action, metaJson, docId, target, job); },
+      onImagesChosen(docId, action, metasJson, target, job) { deliverImage(true, action, metasJson, docId, target, job); },
+      onImageEnd(docId, job) { const doc = App.docs.find(d => d.id === docId); if (doc && doc.imageJobs) doc.imageJobs.delete(job); },
+      onRemoteImage(docId, nodeId, payloadJson, job, src) {
+        const doc = App.docs.find(d => d.id === docId);
+        if (!doc || !doc.imageJobs || !doc.imageJobs.has(job)) return;   // 不在途 / 过期任务的结果无效
+        const n = doc.nodes.get(nodeId);
+        if (!n || n.remoteSrc !== src) return;                            // 节点已变化或来源地址不匹配的结果无效
         try { const p = typeof payloadJson === 'string' ? JSON.parse(payloadJson) : payloadJson; G.Images.onRemoteImage(doc, nodeId, p); } catch (e) { console.error(e); }
       },
       onRemoteDone(docId, ok, fail) {
         const doc = App.docs.find(d => d.id === docId); if (!doc) return;
+        if (G.Images && G.Images.onRemoteDone) G.Images.onRemoteDone(doc, ok === true || ok === 'true' ? +ok : +ok || 0, +fail || 0);
         U.toast('网络图片处理完成：成功 ' + ok + ' 张' + (fail ? '，失败 ' + fail + ' 张（可点击占位框重试或重新关联本地图片）' : ''), fail > 0, 5200);
       },
       showToast(text, bad, ms) { U.toast(text, bad === true || bad === 'true', +ms || 3200); },
@@ -911,32 +1048,67 @@
     } catch (e) { return 'ERR:' + e.message; }
   };
 
+  let exiting = false;
   async function requestCloseFlow() {
-    // 保存所有未保存文档后退出；或用户选择放弃
-    const dirty = App.docs.filter(d => d.dirty);
-    if (!dirty.length) { G.Bridge.call('confirmExit'); return; }
-    const choice = await new Promise(res => {
-      let done = false;
-      U.modal({
-        title: '退出起源图文编辑器',
-        html: '<p>还有 ' + dirty.length + ' 篇文章没有保存到工程文件：</p><ul class="rep-list">' + dirty.map(d => '<li>' + G.esc(shortTitleOf(d)) + (d.meta.filePath ? ' <span class="tip inline-tip">' + G.esc(d.meta.filePath.split(/[\\/]/).pop()) + '</span>' : ' <span class="tip inline-tip">新文章</span>') + '</li>').join('') + '</ul><p class="tip">草稿会保留，下次启动可恢复；但未保存为工程文件的内容只在本机草稿中。</p>',
-        buttons: [
-          { label: '取消', cls: 'outline', onClick: () => { done = true; res('cancel'); } },
-          { label: '不保存直接退出', cls: 'outline', onClick: () => { done = true; res('discard'); } },
-          { label: '全部保存并退出', cls: 'primary', onClick: () => { done = true; res('save'); } }
-        ],
-        onClose: () => { if (!done) res('cancel'); }
+    // 源代码模式有未应用修改：先让用户选择继续编辑 / 放弃 / 应用，再继续退出流程
+    if (App.sourceOn && !G.Source.promptApplyBeforeLeave(requestCloseFlow)) return;
+    if (exiting) return;
+    exiting = true;
+    try {
+      if (App.docs.some(d => d.imageJobs && d.imageJobs.size)) { U.toast('正在处理图片，请稍后退出'); return; }
+      const dirty = App.docs.filter(d => d.dirty);
+      if (!dirty.length) { G.Bridge.confirmExit(false); return; }
+      const choice = await new Promise(res => {
+        let done = false;
+        const list = dirty.map(d => '<li>' + G.esc(shortTitleOf(d)) + (d.meta.filePath ? ' <span class="tip inline-tip">' + G.esc(d.meta.filePath.split(/[\\/]/).pop()) + '</span>' : ' <span class="tip inline-tip">新文章</span>') + '</li>').join('');
+        U.modal({
+          title: '退出起源图文编辑器',
+          html: '<p>以下 ' + dirty.length + ' 篇文章有尚未保存到工程文件的修改：</p><ul class="rep-list">' + list + '</ul>' +
+            '<p class="tip"><b>保存工程并退出</b>：逐篇保存为 .geditor 正式工程后退出。<br><b>保留草稿并退出</b>：立即把最新内容（含图片）写入本机草稿后退出，下次启动会自动恢复。<br><b>放弃修改并退出</b>：丢弃以上修改并清除这些文章的草稿。</p>',
+          buttons: [
+            { label: '取消', cls: 'outline', onClick: () => { done = true; res('cancel'); } },
+            { label: '放弃修改并退出', cls: 'outline danger-txt', onClick: () => { done = true; res('discard'); } },
+            { label: '保留草稿并退出', cls: 'outline', onClick: () => { done = true; res('draft'); } },
+            { label: '保存工程并退出', cls: 'primary', onClick: () => { done = true; res('save'); } }
+          ],
+          onClose: () => { if (!done) res('cancel'); }
+        });
       });
-    });
-    if (choice === 'cancel') return;
-    if (choice === 'discard') { G.Bridge.call('confirmExit'); return; }
-    if (choice === 'save') {
-      for (const d of dirty) {
-        const ok = await App.saveDoc(d, false);
-        if (!ok) { U.toast('部分文章保存失败，已取消退出', true); return; }
+      if (choice === 'cancel') return;
+      if (choice === 'discard') {
+        // 丢弃修改前再次确认：未保存内容与本机草稿都会被清除，无法恢复
+        const sure = await U.confirm('确认放弃修改', '<p>未保存的修改和本机草稿将被清除，无法恢复。</p><p class="tip">如果只是暂时不保存，请选择「保留草稿并退出」。</p>', '确认放弃', true);
+        if (!sure) return;
+        G.Bridge.confirmExit(false);
+        return;
       }
-      G.Bridge.call('confirmExit');
-    }
+      if (choice === 'draft') {
+        // 逐篇立即写入最新草稿（含未保存为工程的新文章及其图片），全部成功后才退出
+        U.toast('正在写入草稿…', false, 2500);
+        let allOk = true;
+        for (const d of dirty) {
+          const ok = await flushDraft(d);
+          if (!ok) allOk = false;
+        }
+        if (!allOk) { U.toast('草稿写入失败，已取消退出。请检查磁盘空间后重试，或选择「保存工程并退出」', true, 5500); return; }
+        if (App.docs.some(d => d.imageJobs && d.imageJobs.size)) { U.toast('仍有图片正在处理，已取消退出，请稍后重试', true, 4500); return; }
+        G.Bridge.confirmExit(true);
+        return;
+      }
+      if (choice === 'save') {
+        for (const d of dirty) {
+          const ok = await App.saveDoc(d, false);
+          if (!ok) { U.toast('部分文章保存失败，已取消退出', true); return; }
+        }
+        // 保存期间若又有新修改，提醒用户并取消退出
+        const stillDirty = App.docs.filter(d => d.dirty);
+        if (stillDirty.length) {
+          U.toast('保存期间有新的修改尚未写入工程，已取消退出，请再次保存并退出', true, 5200);
+          return;
+        }
+        G.Bridge.confirmExit(false);
+      }
+    } finally { exiting = false; }
   }
 
   // ============================================================
@@ -966,7 +1138,7 @@
     set('findNext', G.icon('down', 15));
     set('findClose', G.icon('x', 15));
     set('rootBtn', G.icon('arrowLeft', 14) + ' 返回文稿设置');
-    const ver = $('verTag'); if (ver && App.appInfo) ver.textContent = 'v' + (App.appInfo.version || '1.0.1');
+    const ver = $('verTag'); if (ver && App.appInfo) ver.textContent = 'v' + (App.appInfo.version || '1.0.2');
     const fb = $('fbW'); if (fb && active()) fb.textContent = (active().state.paperWidth || 390) + ' px';
   }
   App.initChrome = initChrome;

@@ -36,7 +36,11 @@ $jdk = Find-Jdk21
 $jpackage = Join-Path $jdk "bin\jpackage.exe"
 Write-Host "使用 JDK：$jdk"
 
-$Version = "1.0.1"
+# 版本号统一从 pom.xml 读取，避免打包脚本与工程版本不一致
+[xml]$pomXml = Get-Content (Join-Path $Root "pom.xml") -Encoding UTF8
+$Version = [string]$pomXml.project.version
+if (-not $Version) { throw "无法从 pom.xml 读取版本号" }
+Write-Host "版本：$Version"
 $Modules = "java.base,java.datatransfer,java.desktop,java.logging,java.xml,java.prefs,java.net.http,java.scripting,java.naming,jdk.jsobject,jdk.unsupported,jdk.zipfs,jdk.charsets,jdk.xml.dom,jdk.crypto.ec,jdk.localedata,jdk.security.auth"
 
 # 1) 准备 jpackage 输入目录：主 jar + lib/（仅保留 Windows 版 JavaFX 与运行所需依赖）
@@ -90,15 +94,22 @@ if (-not $SkipInstaller) {
     $wix = Join-Path $Root ".toolchain\wix"
     if (-not (Test-Path (Join-Path $wix "candle.exe"))) {
         $zipPath = Join-Path $Root ".toolchain\wix.zip"
-        $urls = @(
-            "https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip",
-            "https://github.com/wixtoolset/wix3/releases/download/wix3112rtm/wix311-binaries.zip"
+        # 固定下载地址与 SHA-256 校验值：下载后先校验摘要，不一致直接丢弃，避免被替换的压缩包进入安装包构建
+        $wixSources = @(
+            @{ Url = "https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip"; Sha256 = "6ac824e1642d6f7277d0ed7ea09411a508f6116ba6fae0aa5f2c7daa2ff43d31" },
+            @{ Url = "https://github.com/wixtoolset/wix3/releases/download/wix3112rtm/wix311-binaries.zip"; Sha256 = "2c1888d5d1dba377fc7fa14444cf556963747ff9a0a289a3599cf09da03b9e2e" }
         )
-        foreach ($u in $urls) {
+        foreach ($src in $wixSources) {
             try {
-                Write-Host "下载 WiX 工具集：$u"
+                Write-Host "下载 WiX 工具集：$($src.Url)"
                 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-                Invoke-WebRequest -Uri $u -OutFile $zipPath -UseBasicParsing -TimeoutSec 120
+                Invoke-WebRequest -Uri $src.Url -OutFile $zipPath -UseBasicParsing -TimeoutSec 120
+                $actual = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLower()
+                if ($actual -ne $src.Sha256) {
+                    Write-Warning "WiX 压缩包 SHA-256 校验失败（期望 $($src.Sha256)，实际 $actual），已丢弃该文件。"
+                    Remove-Item $zipPath -Force -ErrorAction SilentlyContinue
+                    continue
+                }
                 if (Test-Path $wix) { Remove-Item $wix -Recurse -Force }
                 Expand-Archive -Path $zipPath -DestinationPath $wix -Force
                 if (Test-Path (Join-Path $wix "candle.exe")) { break }

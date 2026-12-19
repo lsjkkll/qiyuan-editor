@@ -26,3 +26,13 @@ docs/evidence/
 .tmp-remote/
 .ui-test/
 .final-test*/
+.selftest-out/
+.selftest-data/
+.reliability-out/
+.reliability-data/
+.robot-out/
+.robot-data/
+.codex-review/
+.package.log
+.run_*.sh
+.patch_*.py

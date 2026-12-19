@@ -332,7 +332,7 @@
       const doc = G.App.active();
       if (!doc || !it.nodeId) return;
       modalApi.close();
-      if (G.App.sourceOn) G.Source.close();
+      if (G.App.sourceOn && !G.Source.promptApplyBeforeLeave()) return;
       if (G.App.fullPreview) G.App.toggleFullPreview();
       if (doc.state.mode !== 'edit') G.App.setMode('edit');
       G.App.closePanels();
@@ -367,7 +367,7 @@
   function open() {
     const doc = G.App.active();
     if (!doc) { U.toast('请先打开或新建一篇文章', true); return; }
-    if (G.App.sourceOn && G.Source) G.Source.close();
+    if (G.App.sourceOn && !G.Source.promptApplyBeforeLeave(open)) return;
     filterRule = 'all';
     modalApi = U.modal({
       title: '发布前检查', wide: true, className: 'check-modal',

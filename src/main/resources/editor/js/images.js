@@ -11,6 +11,14 @@
     doc.assets[meta.id] = meta;
     return meta;
   }
+  /** 文档是否处于当前活动标签 */
+  function isActive(doc) { return !!(G.App && G.App.activeId === doc.id); }
+  /** 仅重绘当前活动文档；后台文档只更新模型/索引，切回标签时再整体渲染 */
+  function renderDoc(doc) {
+    if (isActive(doc)) { G.Render.renderAll(doc); return true; }
+    G.Model.index(doc);
+    return false;
+  }
   function photoStyle(cover) {
     return 'display:block;width:100%;height:auto;border-radius:' + (cover ? 0 : 6) + 'px;';
   }
@@ -19,20 +27,16 @@
     return n;
   }
 
-  // ---------------- 请求宿主选择图片 ----------------
+  // ---------------- 请求宿主选择图片（票据与目标位置由 G.Bridge.imageRequest 记录） ----------------
   function requestInsert(doc, targetId) {
-    pending = { docId: doc.docId, action: 'addPic', targetId: targetId == null ? (doc.selected || '') : targetId };
-    G.Bridge.requestInsertImages(doc.docId, pending.targetId);
+    G.Bridge.requestInsertImages(doc.docId, targetId == null ? (doc.selected || '') : targetId);
   }
   function requestReplace(doc, n) {
-    if (!n) return;
-    pending = { docId: doc.docId, action: 'replace', targetId: n.id };
-    G.Bridge.requestImage(doc.docId, 'replace', n.id);
+    if (n) G.Bridge.requestImage(doc.docId, 'replace', n.id);
   }
-  let pending = null;
 
-  function placementFor(doc, targetId) {
-    let i = targetId && doc.nodes.has(targetId) ? doc.chapOf.get(targetId) : (G.App.activeChapter || 0);
+  function placementFor(doc, targetId, chapter) {
+    let i = targetId && doc.nodes.has(targetId) ? doc.chapOf.get(targetId) : (chapter == null ? (G.App.activeChapter || 0) : chapter);
     let ctx = doc.chapters[i];
     const block = targetId && doc.nodes.has(targetId) ? G.Model.blockFor(doc, targetId) : null;
     if (!ctx || ctx.tag === 'cover') {
@@ -43,11 +47,11 @@
     return { ctx, i, at: block ? ctx.kids.indexOf(block) + 1 : ctx.kids.length };
   }
 
-  function insertImageNodes(doc, metas, targetId) {
+  function insertImageNodes(doc, metas, targetId, chapter) {
     if (!metas || !metas.length) return;
     metas.forEach(m => addAsset(doc, m));
     G.Model.remember(doc);
-    const place = placementFor(doc, targetId);
+    const place = placementFor(doc, targetId, chapter);
     let at = Math.max(0, Math.min(place.at, place.ctx.kids.length));
     let lastId = null;
     for (const meta of metas) {
@@ -63,8 +67,7 @@
       lastId = photo.id;
     }
     doc.selected = lastId; doc.multi = [];
-    G.Render.renderAll(doc);
-    G.reveal(lastId);
+    if (renderDoc(doc)) G.reveal(lastId);
     G.Model.changed(doc, 'structure');
   }
 
@@ -75,7 +78,7 @@
     delete n.missing; delete n.remoteSrc; delete n.missingName; delete n.crop; delete n.origPic;
     if (!n.alt || n.alt === n.missingName) n.alt = stripExt(meta.origName || meta.name || '');
     doc.selected = n.id;
-    G.Render.renderAll(doc);
+    renderDoc(doc);
     G.Model.changed(doc, 'structure');
     U.toast('图片已替换');
   }
@@ -94,7 +97,7 @@
       doc.chapters.unshift(cover);
     }
     doc.selected = photo.id; doc.multi = [];
-    G.Render.renderAll(doc);
+    renderDoc(doc);
     G.Model.changed(doc, 'structure');
     U.toast('题图已更新');
   }
@@ -108,56 +111,68 @@
     delete n.missing; delete n.remoteSrc; delete n.missingName;
     if (!n.alt) n.alt = stripExt(meta.origName || meta.name || '');
     doc.selected = n.id;
-    G.Render.renderAll(doc);
+    renderDoc(doc);
     G.Model.changed(doc, 'structure');
     U.toast('已重新关联本地图片');
   }
 
-  /** Java 回调：用户选择了图片或粘贴了截图。 */
-  function onImageChosen(doc, action, meta) {
+  /** Java 回调：用户选择了图片或粘贴了截图。doc 为发起请求的文档；targetId/chapter 为请求时记录的插入位置。 */
+  function onImageChosen(doc, action, meta, targetId, chapter) {
     if (!doc) return;
-    if (!meta || !meta.id) { return; }
+    if (!meta || !meta.id) return;
     if (action && action.indexOf('relink:') === 0) { relinkImage(doc, action.slice(7), meta); return; }
     if (action === 'replace') {
-      const tgt = (pending && pending.targetId ? doc.nodes.get(pending.targetId) : null) || doc.nodes.get(doc.selected);
+      const tgt = doc.nodes.get(targetId || doc.selected);
       if (tgt && G.isImage(tgt)) replaceImage(doc, tgt, meta);
+      else if (isActive(doc)) U.toast('找不到要替换的图片（可能已被删除）', true);
       return;
     }
     if (action === 'newCover') { setCover(doc, meta); return; }
-    if (action === 'paste' || action === 'addPic' || action === 'insertAt') {
-      const targetId = (pending && pending.targetId) || doc.selected;
-      insertImageNodes(doc, [meta], targetId);
+    if (action === 'paste' || action === 'addPic' || action === 'insertAt' || action === 'library') {
+      insertImageNodes(doc, [meta], targetId || doc.selected, chapter);
       if (action === 'paste') U.toast('已粘贴图片');
       return;
     }
-    if (action === 'library') {
-      const targetId = (pending && pending.targetId) || doc.selected;
-      insertImageNodes(doc, [meta], targetId);
-      return;
-    }
   }
-  function onImagesChosen(doc, action, metas) {
+  function onImagesChosen(doc, action, metas, targetId, chapter) {
     if (!doc || !metas || !metas.length) return;
-    const targetId = (pending && pending.targetId) || doc.selected;
-    insertImageNodes(doc, metas, targetId);
+    insertImageNodes(doc, metas, targetId || doc.selected, chapter);
     U.toast('已插入 ' + metas.length + ' 张图片');
   }
 
-  /** Java 回调：网络图片下载结果。payload 为 {ok:true, meta} 或 {ok:false, error} */
+  /**
+   * Java 回调：网络图片下载结果。payload 为 {ok:true, meta} 或 {ok:false, error}
+   * 批量下载优化：整批只记一条撤销快照；活动文档只局部替换对应图片节点（不整篇重建）；后台文档仅更新模型。
+   */
   function onRemoteImage(doc, nodeId, payload) {
     if (!doc) return;
     const n = doc.nodes.get(nodeId);
     if (!n || !payload) return;
     if (payload.ok && payload.meta) {
       addAsset(doc, payload.meta);
-      G.Model.remember(doc);
+      if (!doc._remoteBatchActive) { G.Model.remember(doc); doc._remoteBatchActive = true; }
       n.pic = payload.meta.id;
       delete n.remoteSrc; delete n.missing; delete n.missingName;
       if (!n.alt) n.alt = stripExt(payload.meta.origName || payload.meta.name || '');
-      G.Render.renderAll(doc);
+      G.Model.index(doc);
+      if (isActive(doc) && doc.state.mode === 'edit') {
+        const el = G.Render.redrawLeaf(doc, n, 'edit');
+        if (!el) G.Render.renderAll(doc);
+      }
       G.Model.changed(doc, 'assets');
     } else {
       U.toast('图片下载失败：' + (payload.error || '网络不可用'), true, 4500);
+    }
+  }
+  /** Java 回调：一批网络图片处理完成时收尾（合并刷新一次界面，结束本次撤销批次） */
+  function onRemoteDone(doc, ok, fail) {
+    if (!doc) return;
+    doc._remoteBatchActive = false;
+    if (isActive(doc)) {
+      G.Render.renderAll(doc);
+      if (G.Panels) { G.Panels.drawOutline(); G.Panels.drawGallery(); }
+    } else {
+      G.Model.index(doc);
     }
   }
 
@@ -197,8 +212,7 @@
       if (a[k] === undefined) delete a[k];
       if (b[k] === undefined) delete b[k];
     });
-    G.Render.renderAll(doc);
-    G.reveal(idB);
+    if (renderDoc(doc)) G.reveal(idB);
     G.Model.changed(doc, 'structure');
     U.toast('两张图片已换位，文字保留在原处。');
   }
@@ -210,8 +224,10 @@
     if (next === n.style) return;
     G.Model.remember(doc);
     n.style = next;
-    if (G.Edit.leaf(n.id)) G.Render.redrawLeaf(doc, n, 'edit');
-    else if (G.Bridge.thumbUrl) { /* 占位图需整页重绘 */ G.Render.renderAll(doc); }
+    if (isActive(doc)) {
+      if (G.Edit.leaf(n.id)) G.Render.redrawLeaf(doc, n, 'edit');
+      else G.Render.renderAll(doc); /* 占位图需整页重绘 */
+    } else G.Model.index(doc);
     G.Model.changed(doc, 'structure');
     return true;
   }
@@ -274,7 +290,7 @@
         { label: '取消', cls: 'outline' },
         { label: '应用', cls: 'primary', onClick: async (api) => {
             if (!crop.l && !crop.t && !crop.r && !crop.b && !((crop.rot % 360) + 360) % 360) {
-              if (n.origPic) { G.Model.remember(doc); n.pic = n.origPic; delete n.origPic; delete n.crop; G.Render.renderAll(doc); G.Model.changed(doc, 'structure'); }
+              if (n.origPic) { G.Model.remember(doc); n.pic = n.origPic; delete n.origPic; delete n.crop; renderDoc(doc); G.Model.changed(doc, 'structure'); }
               return;
             }
             const res = G.Bridge.cropAsset(doc.docId, origId, crop.l, crop.t, crop.r, crop.b, ((crop.rot % 360) + 360) % 360, 'crop');
@@ -284,7 +300,7 @@
             if (!n.origPic) n.origPic = origId;
             n.pic = res.id;
             n.crop = JSON.stringify(crop);
-            G.Render.renderAll(doc);
+            renderDoc(doc);
             G.Model.changed(doc, 'structure');
             U.toast('已应用裁剪 / 旋转（原图已保留）');
           } }
@@ -342,7 +358,7 @@
           G.Model.remember(doc);
           if (!n.origPic) n.origPic = srcId;
           n.pic = res.id;
-          G.Render.renderAll(doc);
+          renderDoc(doc);
           G.Model.changed(doc, 'structure');
           U.toast('已压缩：' + G.formatSize(srcMeta.size) + ' → ' + G.formatSize(res.size) + '（原图已保留）');
         } }],
@@ -357,7 +373,7 @@
     if (!n || !n.origPic) { U.toast('当前图片没有派生编辑记录'); return; }
     G.Model.remember(doc);
     n.pic = n.origPic; delete n.origPic; delete n.crop;
-    G.Render.renderAll(doc);
+    renderDoc(doc);
     G.Model.changed(doc, 'structure');
     U.toast('已恢复为原图');
   }
@@ -413,5 +429,5 @@
     }
   }
 
-  G.Images = { requestInsert, requestReplace, insertImageNodes, onImageChosen, onImagesChosen, onRemoteImage, onMissingClick, swapPics, patchStyle, setWidthPercent, setWidthPx, setAlt, viewOriginal, openCropDialog, compressImage, restoreOriginal, addAsset, replaceImage, setCover, relinkImage, bindDnD, command, stripExt, photoStyle };
+  G.Images = { requestInsert, requestReplace, insertImageNodes, onImageChosen, onImagesChosen, onRemoteImage, onMissingClick, swapPics, patchStyle, setWidthPercent, setWidthPx, setAlt, viewOriginal, openCropDialog, compressImage, restoreOriginal, addAsset, replaceImage, setCover, relinkImage, bindDnD, command, stripExt, photoStyle, onRemoteDone, isActive };
 })(window.G = window.G || {});

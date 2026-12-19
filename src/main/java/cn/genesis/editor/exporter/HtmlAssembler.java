@@ -69,13 +69,25 @@ public final class HtmlAssembler {
 
     /** 把 genesis://asset 图片改写为相对路径（prefix 例如 "assets/" 或 "images/"）。 */
     public static String relativize(String html, AssetStore store, String prefix) {
+        return relativize(html, store, prefix, null);
+    }
+
+    /**
+     * 把 genesis://asset 图片改写为相对路径；nameMap（picId → 实际写出的文件名）优先于按原始 mime 推断的默认文件名，
+     * 用于重编码后输出格式/扩展名与原始素材不同的情况（如 WebP 重编码为 JPEG）。
+     */
+    public static String relativize(String html, AssetStore store, String prefix, java.util.Map<String, String> nameMap) {
         Matcher m = ASSET_SRC.matcher(html == null ? "" : html);
         StringBuffer sb = new StringBuffer();
         while (m.find()) {
             String pic = decode(m.group(2));
             AssetMeta meta = store == null ? null : store.meta(pic);
-            if (meta == null) { m.appendReplacement(sb, Matcher.quoteReplacement("src=\"\"")); continue; }
-            String file = pic + "." + ImageUtil.extForMime(meta.mime);
+            String file = null;
+            if (nameMap != null) file = nameMap.get(pic);
+            if (file == null) {
+                if (meta == null) { m.appendReplacement(sb, Matcher.quoteReplacement("src=\"\"")); continue; }
+                file = pic + "." + ImageUtil.extForMime(meta.mime);
+            }
             m.appendReplacement(sb, Matcher.quoteReplacement("src=\"" + prefix + file + "\""));
         }
         m.appendTail(sb);

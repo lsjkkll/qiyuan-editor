@@ -12,6 +12,8 @@ import java.util.Set;
 /** 一个已打开文档的宿主侧会话：图片资源仓库、工程文件信息、草稿写入状态、缩略图缓存。 */
 public final class DocSession {
     public final String docId;
+    /** 当前工程文件绑定的持久归属标识（与打开它的文件路径一一对应；另存为到新文件时会分叉出新标识）。 */
+    public volatile String fileId;
     public final AssetStore store = new AssetStore();
     public final Object lock = new Object();
     public volatile String title = "";

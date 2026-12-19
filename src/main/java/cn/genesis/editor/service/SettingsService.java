@@ -41,12 +41,20 @@ public final class SettingsService {
         } catch (Exception e) { Log.warn("读取设置失败：" + e.getMessage()); }
     }
 
-    public synchronized void merge(String json) {
+    /** 合并写入设置：先原子写入磁盘，成功后才更新内存；写入失败返回 false 且内存设置保持不变。 */
+    public synchronized boolean merge(String json) {
         JsonNode n = Json.treeOrNull(json);
-        if (n != null && n.isObject()) {
-            n.fields().forEachRemaining(e -> settings.set(e.getKey(), e.getValue()));
+        if (n == null || !n.isObject()) return false;
+        ObjectNode next = settings.deepCopy();
+        n.fields().forEachRemaining(e -> next.set(e.getKey(), e.getValue()));
+        try {
+            IoUtil.writeAtomic(file, Json.pretty(next).getBytes(StandardCharsets.UTF_8));
+            settings.setAll(next);
+            return true;
+        } catch (Exception e) {
+            Log.warn("保存设置失败：" + e.getMessage());
+            return false;
         }
-        save();
     }
 
     public void set(String key, Object value) {
@@ -66,6 +74,16 @@ public final class SettingsService {
     public int getInt(String key, int def) {
         JsonNode n = settings.get(key);
         return n != null && n.isNumber() ? n.asInt() : def;
+    }
+
+    /** 读取浮点设置（如 exportQuality=0.92）。兼容整数形式（旧版/手工编辑写入的 92 视为 92%）。 */
+    public double getDouble(String key, double def) {
+        JsonNode n = settings.get(key);
+        if (n == null || !n.isNumber()) return def;
+        double v = n.asDouble();
+        if (v > 1.0 && v <= 100.0) v = v / 100.0;   // 兼容按百分数保存的情况
+        if (v <= 0) return def;
+        return Math.min(1.0, v);
     }
 
     private synchronized void save() {

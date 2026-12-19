@@ -17,6 +17,7 @@ import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -1380,7 +1381,8 @@ public final class AcceptanceRunner {
         Thread.sleep(1000);
         String p0 = app.js("(function(){var d=G.App.active();var c=0;d.nodes.forEach(function(x){if(G.isText(x)&&x.tag==='p')c++;});return String(c);})()");
         app.js("(function(){var d=G.App.active();var n=null;d.nodes.forEach(function(x){if(!n&&G.isText(x)&&x.tag==='p'&&G.Runs.plain(G.Runs.runsOf(x)).indexOf('11 支队伍、24 名同学')>=0)n=x;});var len=G.Runs.plain(G.Runs.runsOf(n)).length;G.Edit.focusLeaf(d,n,len,len);})()");
-        GenesisApp.fx(() -> { app.stage.toFront(); app.stage.requestFocus(); app.webView.requestFocus(); return null; });
+        // 真实系统按键依赖窗口位于前台：临时置顶，避免测试期间键盘焦点被其它窗口抢走
+        GenesisApp.fx(() -> { app.stage.setAlwaysOnTop(true); app.stage.toFront(); app.stage.requestFocus(); app.webView.requestFocus(); return null; });
         Thread.sleep(600);
         javafx.scene.robot.Robot robot = GenesisApp.fx(javafx.scene.robot.Robot::new);
         GenesisApp.fx(() -> {
@@ -1419,6 +1421,7 @@ public final class AcceptanceRunner {
         Thread.sleep(800);
         String t3 = app.js("(function(){var d=G.App.active();var t='';d.nodes.forEach(function(x){if(G.isText(x)&&x.tag==='p'&&G.Runs.plain(G.Runs.runsOf(x)).indexOf('11 支队伍')>=0)t+=G.Runs.plain(G.Runs.runsOf(x));});return t;})()");
         check("真实 Ctrl+Y：重做键入", t3 != null && t3.contains("123"));
+        GenesisApp.fx(() -> { app.stage.setAlwaysOnTop(false); return null; });
     }
 
     // ============================================================
@@ -1482,7 +1485,7 @@ public final class AcceptanceRunner {
     // ============================================================
     private void stageUpdate() throws Exception {
         JsonNode v = evalTree("({appVer:G.App.appInfo.version,tag:document.getElementById('verTag').textContent,auto:!G.Bridge.getSettings().autoCheckUpdate===false,autoVal:G.Bridge.getSettings().autoCheckUpdate,testMode:G.Bridge.isTestMode()})");
-        check("版本号已更新为 1.0.1（界面版本标签同步）", v != null && "1.0.1".equals(v.path("appVer").asText()) && "v1.0.1".equals(v.path("tag").asText()), String.valueOf(v));
+        check("版本号与界面版本标签同步（当前 " + GenesisApp.VERSION + "）", v != null && GenesisApp.VERSION.equals(v.path("appVer").asText()) && ("v" + GenesisApp.VERSION).equals(v.path("tag").asText()), String.valueOf(v));
         check("默认开启「启动时自动检查更新」；自检模式下不触发自动联网检查", v != null && v.path("autoVal").asBoolean() && v.path("testMode").asBoolean(), String.valueOf(v));
         // 设置菜单包含「检查更新…」
         app.js("document.querySelector('#menubar [data-menu=\"settings\"]').click()");
@@ -1493,7 +1496,7 @@ public final class AcceptanceRunner {
         Thread.sleep(150);
         // 模拟检测到新版本 → 更新弹窗
         String payload = Json.write(Json.obj(
-                "currentVersion", "1.0.1", "hasUpdate", true, "manual", false, "latestVersion", "1.2.0",
+                "currentVersion", GenesisApp.VERSION, "hasUpdate", true, "manual", false, "latestVersion", "1.2.0",
                 "htmlUrl", "https://github.com/lsjkkll/qiyuan-editor/releases/tag/v1.2.0",
                 "publishedAt", "2026-12-20T08:00:00Z",
                 "name", "起源图文编辑器 v1.2.0",
@@ -1507,7 +1510,7 @@ public final class AcceptanceRunner {
         app.js("window.__genesisAPI.onUpdateInfo(" + GenesisApp.jsStr(payloadJson) + ")");
         Thread.sleep(500);
         JsonNode dlg = evalTree("(function(){var m=document.querySelector('#modalRoot .update-modal');if(!m)return {open:false};return {open:true,head:m.querySelector('.upd-head').textContent,notes:m.querySelector('.upd-notes').textContent,tip:m.textContent,buttons:Array.from(m.querySelectorAll('.modal-foot .btn')).map(function(b){return b.textContent;})};})()");
-        boolean dlgOk = dlg != null && dlg.path("open").asBoolean() && dlg.path("head").asText().contains("发现新版本 v1.2.0") && dlg.path("head").asText().contains("当前版本 v1.0.1") && dlg.path("notes").asText().contains("修复若干已知问题") && dlg.path("tip").asText().contains("GenesisEditor-Setup-1.2.0.exe") && dlg.path("buttons").toString().contains("下载更新") && dlg.path("buttons").toString().contains("稍后提醒") && dlg.path("buttons").toString().contains("忽略此版本");
+        boolean dlgOk = dlg != null && dlg.path("open").asBoolean() && dlg.path("head").asText().contains("发现新版本 v1.2.0") && dlg.path("head").asText().contains("当前版本 v" + GenesisApp.VERSION) && dlg.path("notes").asText().contains("修复若干已知问题") && dlg.path("tip").asText().contains("GenesisEditor-Setup-1.2.0.exe") && dlg.path("buttons").toString().contains("下载更新") && dlg.path("buttons").toString().contains("稍后提醒") && dlg.path("buttons").toString().contains("忽略此版本");
         check("发现新版本时弹出更新对话框（版本对比 / 更新说明 / 安装包下载提示）", dlgOk, dlg == null ? "null" : dlg.toString());
         shot("update-01-dialog");
         clickModalButton("稍后提醒");
@@ -1531,12 +1534,12 @@ public final class AcceptanceRunner {
         Thread.sleep(300);
         app.js("G.Bridge.setSettings(JSON.stringify({ignoredUpdateVersion:''}))");
         // 手动检查：已是最新
-        app.js("window.__genesisAPI.onUpdateInfo(" + GenesisApp.jsStr(Json.write(Json.obj("currentVersion", "1.0.1", "hasUpdate", false, "manual", true, "latestVersion", "1.0.1", "htmlUrl", "https://github.com/lsjkkll/qiyuan-editor/releases/tag/v1.0.1"))) + ")");
+        app.js("window.__genesisAPI.onUpdateInfo(" + GenesisApp.jsStr(Json.write(Json.obj("currentVersion", GenesisApp.VERSION, "hasUpdate", false, "manual", true, "latestVersion", GenesisApp.VERSION, "htmlUrl", "https://github.com/lsjkkll/qiyuan-editor/releases/tag/v" + GenesisApp.VERSION))) + ")");
         Thread.sleep(400);
         JsonNode toast = evalTree("({text:document.getElementById('toast').textContent,hidden:document.getElementById('toast').hidden,modal:!!document.querySelector('#modalRoot .update-modal')})");
-        check("手动检查更新且已是最新版本：提示「当前已是最新版本」", toast != null && !toast.path("hidden").asBoolean() && toast.path("text").asText().contains("当前已是最新版本 v1.0.1") && !toast.path("modal").asBoolean(), String.valueOf(toast));
+        check("手动检查更新且已是最新版本：提示「当前已是最新版本」", toast != null && !toast.path("hidden").asBoolean() && toast.path("text").asText().contains("当前已是最新版本 v" + GenesisApp.VERSION) && !toast.path("modal").asBoolean(), String.valueOf(toast));
         // 手动检查失败
-        app.js("window.__genesisAPI.onUpdateInfo(" + GenesisApp.jsStr(Json.write(Json.obj("currentVersion", "1.0.1", "hasUpdate", false, "manual", true, "error", "GitHub 返回 HTTP 403"))) + ")");
+        app.js("window.__genesisAPI.onUpdateInfo(" + GenesisApp.jsStr(Json.write(Json.obj("currentVersion", GenesisApp.VERSION, "hasUpdate", false, "manual", true, "error", "GitHub 返回 HTTP 403"))) + ")");
         Thread.sleep(450);
         JsonNode errDlg = evalTree("(function(){var box=document.querySelector('#modalRoot .modal-box');var m=document.querySelector('#modalRoot .modal-body');return {title:box&&box.querySelector('h2')?box.querySelector('h2').textContent:'',text:m?m.textContent:'',btns:Array.from(document.querySelectorAll('#modalRoot .modal-foot .btn')).map(function(b){return b.textContent;})};})()");
         check("手动检查更新失败：弹窗说明原因并可打开 Releases 页面", errDlg != null && errDlg.path("title").asText().contains("检查更新失败") && errDlg.path("text").asText().contains("HTTP 403") && errDlg.path("btns").toString().contains("打开 Releases 页面"), errDlg == null ? "null" : errDlg.toString());
@@ -1560,6 +1563,448 @@ public final class AcceptanceRunner {
         Thread.sleep(300);
         boolean onOk = "1".equals(app.js("(G.Bridge.getSettings().autoCheckUpdate===true)?'1':'0'"));
         check("自动检查更新开关：关闭 / 重新开启均可保存并回显", offOk && shownOff && onOk, "off=" + offOk + " shownOff=" + shownOff + " on=" + onOk);
+    }
+
+    // ============================================================
+    // 数据可靠性回归（v1.0.2）：对应独立代码审查发现的 P0/P1 问题
+    // ============================================================
+    private void stageReliability() throws Exception {
+        Path work = work();
+        // ---------- 1) 设置持久化（P1-01） ----------
+        JsonNode st0 = evalTree("({dw:G.App.settings.defaultWidth,as:G.App.settings.autosaveDelay,eq:G.App.settings.exportQuality,au:G.App.settings.autoCheckUpdate,dir:G.App.settings.dataDir||''})");
+        check("启动后前端读取到完整设置（默认宽度/自动保存间隔/导出质量/自动检查更新）", st0 != null && st0.path("dw").asInt() == 390 && st0.path("as").asInt() == 1000 && Math.abs(st0.path("eq").asDouble() - 0.92) < 0.001 && st0.path("au").asBoolean() && st0.path("dir").asText().length() > 0, String.valueOf(st0));
+        app.js("G.Bridge.setSettings(JSON.stringify({defaultWidth:430, autosaveDelay:4200, exportQuality:0.75}))");
+        app.js("window.__genesisAPI.boot(JSON.stringify(G.Bridge.getSettings()))");
+        Thread.sleep(150);
+        JsonNode st1 = evalTree("({dw:G.App.settings.defaultWidth,as:G.App.settings.autosaveDelay,eq:G.App.settings.exportQuality,dir:G.App.settings.dataDir?true:false})");
+        check("修改设置后模拟重启 boot：默认宽度 430 / 自动保存 4200ms / 导出质量 0.75 全部生效", st1 != null && st1.path("dw").asInt() == 430 && st1.path("as").asInt() == 4200 && Math.abs(st1.path("eq").asDouble() - 0.75) < 0.001 && st1.path("dir").asBoolean(), String.valueOf(st1));
+        app.js("G.App.newBlankDoc()");
+        Thread.sleep(250);
+        JsonNode nw = evalTree("({w:G.App.active().state.paperWidth})");
+        check("新建文章使用设置中的默认预览宽度（430px）", nw != null && nw.path("w").asInt() == 430, String.valueOf(nw));
+        app.js("G.Bridge.setSettings(JSON.stringify({defaultWidth:390, autosaveDelay:1000, exportQuality:0.92}))");
+        app.js("window.__genesisAPI.boot(JSON.stringify(G.Bridge.getSettings()))");
+
+        // ---------- 2) 保存期间继续编辑不丢新内容 + 保存/草稿串行写队列 + 请求 ID 回执（P0-01） ----------
+        String docA = activeId();
+        String q1 = app.js("(function(){var d=G.App.active();window.__q={d:d,scalls:[],acalls:[],orig:G.Bridge.saveDoc,origA:G.Bridge.autosave};var Q=window.__q;" +
+                "Q.v0=(G.Bridge.listVersions(d.id)||[]).length;" +
+                "G.Bridge.saveDoc=function(id,as,job){Q.scalls.push({id:id,as:as,job:job});return true;};" +
+                "G.Bridge.autosave=function(id,json,state,job){Q.acalls.push({id:id,job:job});return true;};" +
+                "d.title='可靠性测试文档';d.chapters[0].kids[0].text='初始内容';delete d.chapters[0].kids[0].runs;G.Render.renderAll(d);G.Model.changed(d,'structure');" +
+                "var p1=G.App.saveDoc(d,false);var job1=Q.scalls[0]?Q.scalls[0].job:null;" +
+                "var n=d.nodes.get(d.chapters[0].kids[0].id);G.Edit.focusLeaf(d,n,0,0);document.execCommand('insertText',false,'【保存中新增】');" +
+                // 请求 ID 不匹配（过期/伪造）的回执必须被忽略
+                "G.App.onSaveResult(d.id,true,'X:/fake/wrong-id.geditor','','w-does-not-exist');var wrongIgnored=!d.meta.filePath;" +
+                "G.App.onSaveResult(d.id,true,'X:/fake/first.geditor','',job1);" +
+                "var v1=(G.Bridge.listVersions(d.id)||[]).length;" +
+                "var afterOld={dirty:d.dirty,text:G.Render.plainText(d),wrongIgnored:wrongIgnored,vers:v1-Q.v0};" +
+                "G.App.saveDoc(d,false);" +                              // job2 开始（内容：初始内容+【保存中新增】）
+                "G.Edit.focusLeaf(d,n,0,0);document.execCommand('insertText',false,'【第二次】');" +
+                "G.App.saveDoc(d,false);" +                              // job3 排队（内容含【第二次】）
+                "return JSON.stringify({afterOld:afterOld,queuedCalls:Q.scalls.length,uniqueIds:Q.scalls.length===2&&!!Q.scalls[0].job&&!!Q.scalls[1].job&&Q.scalls[0].job!==Q.scalls[1].job});" +
+                "})()");
+        JsonNode qj1 = Json.treeOrNull(q1);
+        boolean oldKept = qj1 != null && qj1.path("afterOld").path("dirty").asBoolean() && qj1.path("afterOld").path("text").asText().contains("【保存中新增】") && qj1.path("afterOld").path("wrongIgnored").asBoolean();
+        check("保存期间继续输入：旧版本保存完成不会把新修改标记为已保存（保持 dirty，新文字保留）；请求 ID 不匹配的回执被忽略", oldKept, q1);
+        check("历史版本按写入快照记录：保存期间继续输入时，较早版本保存成功仍生成对应版本", qj1 != null && qj1.path("afterOld").path("vers").asInt() == 1, q1);
+        Thread.sleep(200);
+        app.js("(function(){var Q=window.__q;Q.scalls[1]&&G.App.onSaveResult(Q.d.id,true,'X:/fake/first.geditor','',Q.scalls[1].job);})()");
+        Thread.sleep(250);
+        String q3 = app.js("(function(){var Q=window.__q,d=Q.d;var job3=Q.scalls[2]?Q.scalls[2].job:'none';" +
+                "G.App.onSaveResult(d.id,true,'X:/fake/first.geditor','',job3);var v2=(G.Bridge.listVersions(d.id)||[]).length;" +
+                "var res={scalls:Q.scalls.length,acalls:Q.acalls.length,dirtyFinal:d.dirty,finalStatus:d.saveStatus,vers2:v2-Q.v0,text:G.Render.plainText(d)};" +
+                "G.Bridge.saveDoc=Q.orig;G.Bridge.autosave=Q.origA;delete window.__q;return JSON.stringify(res);})()");
+        JsonNode qj3 = Json.treeOrNull(q3);
+        boolean queueOk = qj1 != null && qj1.path("queuedCalls").asInt() == 2 && qj1.path("uniqueIds").asBoolean()
+                && qj3 != null && qj3.path("scalls").asInt() == 3 && qj3.path("acalls").asInt() == 0 && !qj3.path("dirtyFinal").asBoolean() && "saved".equals(qj3.path("finalStatus").asText()) && qj3.path("text").asText().contains("【第二次】");
+        check("保存请求排队：保存进行中再次保存不并发提交，各请求带唯一 ID，上一次完成后自动继续并最终保存最新内容", queueOk, q1 + " || " + q3);
+        check("历史版本不重复：三个不同内容版本各生成 1 个快照（共 3 个）", qj3 != null && qj3.path("vers2").asInt() == 3, q3);
+        String s1 = app.js("(function(){var d=G.App.active();window.__s={d:d,log:[],orig:G.Bridge.saveDoc,origA:G.Bridge.autosave};var S=window.__s;" +
+                "G.Bridge.saveDoc=function(id,as,job){S.log.push('save');S.saveJob=job;return true;};" +
+                "G.Bridge.autosave=function(id,json,state,job){S.log.push('auto');S.autoJob=job;return true;};" +
+                "d.chapters[0].kids[0].text='草稿与保存串行';G.Model.changed(d,'text');" +
+                "G.App.runAutosave(d);G.App.saveDoc(d,false);return JSON.stringify({log:S.log.slice()});})()");
+        Thread.sleep(200);
+        app.js("(function(){var S=window.__s;G.App.onAutosaveResult(S.d.id,true,'12:00:00','',S.autoJob);})()");
+        Thread.sleep(250);
+        String s3 = app.js("(function(){var S=window.__s;G.App.onSaveResult(S.d.id,true,'X:/fake/serial.geditor','',S.saveJob);" +
+                "var res={log:S.log.slice(),dirty:S.d.dirty,status:S.d.saveStatus};G.Bridge.saveDoc=S.orig;G.Bridge.autosave=S.origA;delete window.__s;return JSON.stringify(res);})()");
+        JsonNode sj1 = Json.treeOrNull(s1), sj3 = Json.treeOrNull(s3);
+        boolean serialOk = sj1 != null && sj1.path("log").size() == 1 && "auto".equals(sj1.path("log").get(0).asText())
+                && sj3 != null && sj3.path("log").size() == 2 && "auto".equals(sj3.path("log").get(0).asText()) && "save".equals(sj3.path("log").get(1).asText()) && !sj3.path("dirty").asBoolean();
+        check("自动草稿与手动保存共用同一写队列：草稿在途时保存排队等待，草稿完成后才提交保存（不并发写盘）", serialOk, s1 + " || " + s3);
+        app.js("(function(){var d=G.App.active();d.meta.filePath=null;d.meta.fileName=null;d.dirty=true;d.saveStatus='new';d.rev=(d.rev||0)+1;})()");
+
+        // ---------- 3) 历史版本全量签名（P1-03） ----------
+        String hv = app.js("(function(){var d=G.App.active();var du=arguments[0];var base=(G.Bridge.listVersions(d.id)||[]).length;" +
+                "G.Versions.create(d,'manual','初始');var n1=(G.Bridge.listVersions(d.id)||[]).length;" +
+                "var meta=JSON.parse(window.__host.addAssetFromDataUrl(d.id,du,'hist.png'));" +
+                "G.Images.addAsset(d,meta);var img={id:G.Model.newNodeId(d,'n'),style:'display:block;width:100%;',pic:meta.id,alt:'历史图'};d.chapters[0].kids.push(img);G.Model.index(d);" +
+                "G.Versions.onSaved(d);var n2=(G.Bridge.listVersions(d.id)||[]).length;" +
+                "d.chapters[0].kids[0].style='color:#c0392b;font-size:18px;';" +
+                "G.Versions.onSaved(d);var n3=(G.Bridge.listVersions(d.id)||[]).length;" +
+                "d.title='改名后的标题';" +
+                "G.Versions.onSaved(d);var n4=(G.Bridge.listVersions(d.id)||[]).length;" +
+                "G.Versions.onSaved(d);var n5=(G.Bridge.listVersions(d.id)||[]).length;" +
+                "return JSON.stringify({base:base,n1:n1,n2:n2,n3:n3,n4:n4,n5:n5});})(" + GenesisApp.jsStr(makeDataUrl(120, 80, "png", new Color(24, 91, 212), new Color(120, 200, 250), "hist")) + ")");
+        JsonNode h = Json.treeOrNull(hv);
+        int hb = h == null ? 0 : h.path("base").asInt();
+        boolean histOk = h != null && h.path("n1").asInt() == hb + 1 && h.path("n2").asInt() == hb + 2 && h.path("n3").asInt() == hb + 3 && h.path("n4").asInt() == hb + 4 && h.path("n5").asInt() == hb + 4;
+        check("历史版本签名覆盖全量内容：换图 / 改段落样式 / 改标题都会生成新版本，无变化不重复生成", histOk, hv);
+
+        // ---------- 4) 分享副本（P1-07）/ 粘贴包不覆盖（P0-07）/ BMP 转 PNG（P2-04） ----------
+        JsonNode orph = Json.treeOrNull(app.js("(function(){var d=G.App.active();var m=JSON.parse(window.__host.addAssetFromDataUrl(d.id," + GenesisApp.jsStr(makeDataUrl(160, 100, "png", new Color(180, 62, 53), new Color(250, 200, 150), "orphan")) + ",'未使用图片.png'));G.Images.addAsset(d,m);return JSON.stringify({id:m.id,assets:Object.keys(d.assets).length,photos:d.photos.length});})()"));
+        Path slimPath = work.resolve("分享副本.geditor");
+        Files.deleteIfExists(slimPath);
+        String slimRes = GenesisApp.projects.slimCopyTo(docA, slimPath);
+        JsonNode sr = Json.treeOrNull(slimRes);
+        boolean slimOk = sr != null && sr.path("ok").asBoolean(false) && Files.exists(slimPath) && orph != null;
+        int slimAssets = 0;
+        if (slimOk) {
+            try (ZipFile zip = new ZipFile(slimPath.toFile())) {
+                var en = zip.entries();
+                while (en.hasMoreElements()) if (en.nextElement().getName().startsWith("assets/")) slimAssets++;
+                JsonNode mf = Json.tree(new String(zip.getInputStream(zip.getEntry("manifest.json")).readAllBytes(), StandardCharsets.UTF_8));
+                slimOk = mf.path("assets").size() == 1 && "share".equals(mf.path("sourceType").asText());
+            }
+        }
+        check("导出分享副本：只保留正文使用的 1 张图片，移除未使用的图片资源（原文档/内存不受影响）", slimOk && slimAssets == 1 && orph != null && orph.path("assets").asInt() >= 2, slimRes);
+
+        Path pk = work.resolve("paste-kit-test");
+        if (Files.exists(pk)) { try (var st = Files.walk(pk)) { st.sorted(java.util.Comparator.reverseOrder()).forEach(p -> { try { Files.deleteIfExists(p); } catch (Exception ignored) { } }); } }
+        Files.createDirectories(pk);
+        Path oldZip = pk.resolve("测试文章_公众号粘贴版.zip");
+        Files.writeString(oldZip, "OLDZIP-CONTENT", StandardCharsets.UTF_8);
+        app.js("(function(){var d=G.App.active();d.title='测试文章';})()");
+        String htmlNow = app.js("G.Render.writeArticle(G.App.active())");
+        String plainNow = app.js("G.Render.plainText(G.App.active())");
+        String kit1 = GenesisApp.exports.corePasteKit(docA, htmlNow, "测试文章", plainNow, pk);
+        String kit2 = GenesisApp.exports.corePasteKit(docA, htmlNow, "测试文章", plainNow, pk);
+        JsonNode k1 = Json.treeOrNull(kit1), k2 = Json.treeOrNull(kit2);
+        boolean oldIntact = Files.exists(oldZip) && Files.readString(oldZip, StandardCharsets.UTF_8).equals("OLDZIP-CONTENT");
+        Path dir1 = k1 != null && k1.path("ok").asBoolean(false) ? Path.of(k1.path("path").asText()) : null;
+        Path dir2 = k2 != null && k2.path("ok").asBoolean(false) ? Path.of(k2.path("path").asText()) : null;
+        boolean kitOk = k1 != null && k1.path("ok").asBoolean(false) && k2 != null && k2.path("ok").asBoolean(false) && oldIntact
+                && dir1 != null && dir2 != null && dir1.getFileName().toString().endsWith("_2") && dir2.getFileName().toString().endsWith("_3");
+        if (kitOk) {
+            for (Path d : new Path[]{dir1, dir2}) {
+                Path zf = pk.resolve(d.getFileName().toString() + ".zip");
+                try (ZipFile z = new ZipFile(zf.toFile())) { kitOk = kitOk && z.size() >= 4; }
+            }
+            // 已有旧 zip（占位内容）必须原封不动；第一次导出的 _2 文件夹与 zip 也不能被第二次导出覆盖
+            kitOk = kitOk && Files.exists(oldZip) && Files.readString(oldZip, StandardCharsets.UTF_8).equals("OLDZIP-CONTENT")
+                    && Files.isDirectory(dir1) && Files.exists(pk.resolve(dir1.getFileName().toString() + ".zip"));
+        }
+        check("公众号粘贴包：不覆盖已有旧 zip 与同名文件夹（依次递增 _2、_3），旧 zip 原样保留，新 zip 为完整可读压缩包", kitOk, kit1 + " || " + kit2);
+
+        java.awt.image.BufferedImage bmpImg = new java.awt.image.BufferedImage(64, 48, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        var bg = bmpImg.createGraphics(); bg.setColor(new Color(20, 140, 160)); bg.fillRect(0, 0, 64, 48); bg.dispose();
+        java.io.ByteArrayOutputStream bbo = new java.io.ByteArrayOutputStream(); javax.imageio.ImageIO.write(bmpImg, "bmp", bbo);
+        String bmpUrl = "data:image/bmp;base64," + Base64.getEncoder().encodeToString(bbo.toByteArray());
+        JsonNode bm = Json.treeOrNull(app.js("window.__host.addAssetFromDataUrl(" + GenesisApp.jsStr(docA) + "," + GenesisApp.jsStr(bmpUrl) + ",'旧图.bmp')"));
+        check("BMP 图片导入时自动无损转换为 PNG（可在编辑区与导出中正常显示）", bm != null && "image/png".equals(bm.path("mime").asText()) && bm.path("width").asInt() == 64 && bm.path("height").asInt() == 48, String.valueOf(bm));
+        forceCloseActive();
+
+        // ---------- 5) 工程副本隔离 & 同一文件重复打开（P0-03） ----------
+        app.js("G.App.newBlankDoc()"); Thread.sleep(300);
+        String cid = activeId();
+        app.js("(function(){var d=G.App.active();d.title='副本隔离测试';d.chapters[0].kids[0].text='原始段落';G.Render.renderAll(d);G.Model.changed(d,'structure');})()");
+        Path copyA = work.resolve("副本A.geditor"), copyB = work.resolve("副本B.geditor");
+        Files.deleteIfExists(copyA); Files.deleteIfExists(copyB);
+        GenesisApp.projects.setFilePathForTest(cid, copyA.toString());
+        app.js("G.App.saveActive(false)");
+        boolean savedA = false;
+        for (int i = 0; i < 200; i++) { if (Files.exists(copyA) && "1".equals(app.js("(function(){var d=G.App.active();return (d&&!d.dirty&&d.saveStatus==='saved')?'1':'0';})()"))) { savedA = true; break; } Thread.sleep(100); }
+        check("准备工程副本测试文件（保存副本 A）", savedA);
+        forceCloseActive();
+        Files.copy(copyA, copyB, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        boolean oa = openProjectWait(copyA);
+        String idA = activeId();
+        app.js("(function(){var d=G.App.active();var n=d.nodes.get(d.chapters[0].kids[0].id);G.Edit.focusLeaf(d,n,0,0);document.execCommand('insertText',false,'【A的未保存修改】');})()");
+        Thread.sleep(300);
+        GenesisApp.projects.openPathSync(copyB.toAbsolutePath().toString(), false);
+        boolean ob = waitJs("G.App.docs.length===2 && G.App.active() && G.App.active().meta.filePath === " + GenesisApp.jsStr(copyB.toAbsolutePath().toString()), 12000);
+        String idB = activeId();
+        JsonNode iso = evalTree("(function(){var a=G.App.docs.filter(function(d){return d.id===" + GenesisApp.jsStr(idA) + ";})[0];var b=G.App.active();return {aExists:!!a,aDirty:a?a.dirty:false,aText:a?G.Render.plainText(a):'',bText:b?G.Render.plainText(b):'',aPath:a&&a.meta.filePath?a.meta.filePath.split(/[\\\\/]/).pop():'',bPath:b&&b.meta.filePath?b.meta.filePath.split(/[\\\\/]/).pop():''};})()");
+        check("打开与正在编辑文章同内部 ID 的工程副本：分配独立文档 ID 并新建标签，不覆盖原文章及其未保存修改", oa && ob && idA != null && !idA.equals(idB) && iso != null && iso.path("aExists").asBoolean() && iso.path("aDirty").asBoolean() && iso.path("aText").asText().contains("【A的未保存修改】") && !iso.path("bText").asText().contains("【A的未保存修改】") && "副本A.geditor".equals(iso.path("aPath").asText()) && "副本B.geditor".equals(iso.path("bPath").asText()), String.valueOf(iso));
+        app.js("G.App.saveActive(false)");
+        boolean savedB = false;
+        for (int i = 0; i < 200; i++) { if ("1".equals(app.js("(function(){var d=G.App.active();return (d&&!d.dirty&&d.saveStatus==='saved')?'1':'0';})()"))) { savedB = true; break; } Thread.sleep(100); }
+        String bDocId = "";
+        try (ZipFile zip = new ZipFile(copyB.toFile())) { JsonNode dj = Json.tree(new String(zip.getInputStream(zip.getEntry("document.json")).readAllBytes(), StandardCharsets.UTF_8)); bDocId = dj.path("docId").asText(""); }
+        check("副本 B 保存后写入独立文档 ID，不影响原副本 A 文件与会话", savedB && idB != null && idB.equals(bDocId) && !idB.equals(idA), "bDocId=" + bDocId);
+        GenesisApp.projects.openPathSync(copyA.toAbsolutePath().toString(), false);
+        Thread.sleep(700);
+        JsonNode same = evalTree("(function(){var a=G.App.docs.filter(function(d){return d.id===" + GenesisApp.jsStr(idA) + ";})[0];return {docs:G.App.docs.length,activeIsA:G.App.activeId===" + GenesisApp.jsStr(idA) + ",aDirty:a?a.dirty:false,aText:a?G.Render.plainText(a):''};})()");
+        check("重复打开同一个工程文件：直接切换到已有标签，不重新加载、不丢失未保存修改", same != null && same.path("docs").asInt() == 2 && same.path("activeIsA").asBoolean() && same.path("aDirty").asBoolean() && same.path("aText").asText().contains("【A的未保存修改】"), String.valueOf(same));
+        // 另存为到已在另一标签打开的工程文件：拒绝覆盖
+        String ref = GenesisApp.projects.saveCopyForTest(idA, copyB.toString());
+        JsonNode rj = Json.treeOrNull(ref);
+        check("另存为到正在另一个标签中编辑的工程文件：拒绝覆盖并提示", rj != null && !rj.path("ok").asBoolean(true) && rj.path("error").asText().contains("另一个标签"), ref);
+        // 另存为到新文件：分叉出独立文件标识，再次保存标识保持稳定；原文件标识不被改动
+        Path forkPath = work.resolve("另存分叉.geditor");
+        Files.deleteIfExists(forkPath);
+        String fork1 = GenesisApp.projects.saveCopyForTest(idA, forkPath.toString());
+        String fork2 = GenesisApp.projects.saveCopyForTest(idA, forkPath.toString());
+        JsonNode f1 = Json.treeOrNull(fork1), f2 = Json.treeOrNull(fork2);
+        String forkId = f1 == null ? "" : f1.path("docId").asText("");
+        String origDocIdAfter = "";
+        try (ZipFile zip = new ZipFile(copyA.toFile())) { origDocIdAfter = Json.tree(new String(zip.getInputStream(zip.getEntry("document.json")).readAllBytes(), StandardCharsets.UTF_8)).path("docId").asText(""); }
+        check("另存为到新文件：分叉出独立文件标识（与当前标签及副本均不同），再次保存标识稳定，原文件标识不受影响", f1 != null && f1.path("ok").asBoolean(false) && f2 != null && f2.path("ok").asBoolean(false) && !forkId.isEmpty() && !forkId.equals(idA) && !forkId.equals(idB) && forkId.equals(f2.path("docId").asText("")) && idA != null && idA.equals(origDocIdAfter), "fork=" + forkId + " origAfter=" + origDocIdAfter + " ref=" + ref + " forkRes=" + fork1);
+        forceCloseActive(); forceCloseActive();
+        Thread.sleep(300);
+        // 关闭全部标签后单独打开副本：持久归属标记仍然生效，副本继续使用自己的独立标识（跨重启不与原稿串用草稿/历史）
+        boolean reopenB = openProjectWait(copyB);
+        String idB2 = activeId();
+        check("关闭原稿后单独打开副本：仍按持久归属标记得到独立文档 ID（重启后也不与原稿串用草稿/历史）", reopenB && idB != null && idB.equals(idB2) && !idB.equals(idA) && idB.startsWith("copy-"), "idB=" + idB + " reopen=" + idB2);
+        forceCloseActive();
+        Thread.sleep(300);
+        Files.deleteIfExists(slimPath); Files.deleteIfExists(copyA); Files.deleteIfExists(copyB); Files.deleteIfExists(forkPath);
+        try (var st = Files.walk(pk)) { st.sorted(java.util.Comparator.reverseOrder()).forEach(p -> { try { Files.deleteIfExists(p); } catch (Exception ignored) { } }); }
+
+        // ---------- 6) 图片任务票据：回调绑定文档/目标/票据 + 重复与错配结果无效 + 远端批处理（P0-04 / P1-05） ----------
+        app.js("G.App.newBlankDoc()"); Thread.sleep(250); String pA = activeId();
+        app.js("(function(){var d=G.App.active();d.title='图片文档A';d.chapters[0].kids[0].text='A文';G.Render.renderAll(d);G.Model.changed(d,'structure');})()");
+        app.js("G.App.newBlankDoc()"); Thread.sleep(250); String pB = activeId();
+        app.js("(function(){var d=G.App.active();d.title='图片文档B';d.chapters[0].kids[0].text='B文';G.Render.renderAll(d);G.Model.changed(d,'structure');})()");
+        String imgData1 = makeDataUrl(140, 90, "png", new Color(26, 127, 90), new Color(180, 230, 120), "给A的图");
+        String cb1 = app.js("(function(){var A=G.App.docs.filter(function(d){return d.id===" + GenesisApp.jsStr(pA) + ";})[0];" +
+                "G.App.activateDoc(A.id);var h=window.__host;var ticket=null;" +
+                "window.__host={requestInsertImages:function(id,t,job){ticket={id:id,t:t,job:job};return true;}};" +
+                "try{G.Images.requestInsert(A,null);}finally{window.__host=h;}" +
+                "window.__cb={A:A,ticket:ticket};" +
+                "return JSON.stringify({reqDoc:ticket?ticket.id:'',reqTarget:ticket?ticket.t:'',reqJob:ticket?ticket.job:'',jobs:A.imageJobs.size});})()");
+        JsonNode cbj1 = Json.treeOrNull(cb1);
+        check("发起插图请求：宿主收到 docId / 目标位置 / 任务票据 job，文档记录在途图片任务", cbj1 != null && pA != null && pA.equals(cbj1.path("reqDoc").asText()) && cbj1.path("reqJob").asText().startsWith("img") && cbj1.path("jobs").asInt() == 1, cb1);
+        String cb2 = app.js("(function(){var A=window.__cb.A,t=window.__cb.ticket;G.App.activateDoc(" + GenesisApp.jsStr(pB) + ");" +
+                "var meta=window.__host.addAssetFromDataUrl(A.id," + GenesisApp.jsStr(imgData1) + ",'给A的图.png');var arr=JSON.stringify([JSON.parse(meta)]);" +
+                // 错误 job、错误 target 的回执必须无效
+                "window.__genesisAPI.onImagesChosen(A.id,'addPic',arr,'','img-wrong');" +
+                "window.__genesisAPI.onImagesChosen(A.id,'addPic',arr,'n-wrong',t.job);" +
+                "var ignored={photos:A.photos.length,jobs:A.imageJobs.size};" +
+                "window.__genesisAPI.onImagesChosen(A.id,'addPic',arr,t.t,t.job);" +
+                "var once={photos:A.photos.length,jobs:A.imageJobs.size,active:G.App.activeId,Bphotos:G.App.docs.filter(function(d){return d.id===" + GenesisApp.jsStr(pB) + ";})[0].photos.length,paperImgs:document.querySelectorAll('#paper img').length};" +
+                // 重复回执必须无效
+                "window.__genesisAPI.onImagesChosen(A.id,'addPic',arr,t.t,t.job);" +
+                "var twice={photos:A.photos.length,jobs:A.imageJobs.size};" +
+                "return JSON.stringify({ignored:ignored,once:once,twice:twice});})()");
+        JsonNode cbj2 = Json.treeOrNull(cb2);
+        boolean imgRouteOk = cbj2 != null && cbj2.path("ignored").path("photos").asInt() == 0 && cbj2.path("ignored").path("jobs").asInt() == 1
+                && cbj2.path("once").path("photos").asInt() == 1 && cbj2.path("once").path("jobs").asInt() == 0 && pB != null && pB.equals(cbj2.path("once").path("active").asText()) && cbj2.path("once").path("Bphotos").asInt() == 0 && cbj2.path("once").path("paperImgs").asInt() == 0
+                && cbj2.path("twice").path("photos").asInt() == 1 && cbj2.path("twice").path("jobs").asInt() == 0;
+        check("图片异步回调按票据校验：A 请求插图后切到 B，图片仍只插入 A 一次；错误 job / 目标位置不符 / 重复的回执一律无效，B 不受影响", imgRouteOk, cb2);
+        app.js("delete window.__cb");
+        app.js("G.App.activateDoc(" + GenesisApp.jsStr(pA) + ")");
+        Thread.sleep(800);
+        check("切回 A 后新插入的图片正常显示", "1".equals(app.js("(function(){var d=G.App.active();var im=document.querySelectorAll('#paper img');return (d.id===" + GenesisApp.jsStr(pA) + " && im.length===1 && im[0].complete && im[0].naturalWidth>0 && d.photos.filter(function(p){return G.Render.isMissingImg(d,p);}).length===0)?'1':'0';})()")));
+        String r1 = makeDataUrl(100, 70, "png", new Color(24, 91, 212), new Color(160, 200, 250), "remote1");
+        String r2 = makeDataUrl(100, 70, "png", new Color(180, 62, 53), new Color(250, 190, 140), "remote2");
+        String rb = app.js("(function(){var d=G.App.active();" +
+                "var nodes=[];for(var i=0;i<3;i++){var n={id:G.Model.newNodeId(d,'n'),style:'display:block;width:100%;',missing:true,remoteSrc:'https://example.invalid/r'+i+'.jpg',missingName:'r'+i+'.jpg'};d.chapters[0].kids.push(n);nodes.push(n.id);}G.Model.index(d);" +
+                "G.Render.renderAll(d);G.Model.changed(d,'structure');var before=d.before.length;" +
+                "var h=window.__host;var rt=null;" +
+                "window.__host={downloadRemoteImages:function(docId,list,job){rt={docId:docId,list:JSON.parse(list),job:job};return true;}};" +
+                "try{G.Bridge.downloadRemoteImages(d.id,JSON.stringify(nodes.map(function(id,i){return {nodeId:id,src:'https://example.invalid/r'+i+'.jpg'};})));}finally{window.__host=h;}" +
+                "var origRA=G.Render.renderAll;var count=0;G.Render.renderAll=function(){count++;return origRA.apply(this,arguments);};" +
+                "var metas=[" + GenesisApp.jsStr(r1) + "," + GenesisApp.jsStr(r2) + "].map(function(u,i){return JSON.parse(window.__host.addAssetFromDataUrl(d.id,u,'r'+i+'.png'));});" +
+                "var call=window.__genesisAPI.onRemoteImage;var bad={};" +
+                "call(d.id,nodes[0],JSON.stringify({ok:true,meta:metas[0]}),'img-wrong','https://example.invalid/r0.jpg');" +
+                "call(d.id,nodes[0],JSON.stringify({ok:true,meta:metas[0]}),rt.job,'https://example.invalid/old-url.jpg');" +
+                "bad.missing=d.photos.filter(function(p){return G.Render.isMissingImg(d,p);}).length;bad.ra=count;" +
+                "call(d.id,nodes[0],JSON.stringify({ok:true,meta:metas[0]}),rt.job,'https://example.invalid/r0.jpg');" +
+                // 重复回执（节点 remoteSrc 已被替换）必须无效
+                "call(d.id,nodes[0],JSON.stringify({ok:true,meta:metas[0]}),rt.job,'https://example.invalid/r0.jpg');" +
+                "call(d.id,nodes[1],JSON.stringify({ok:true,meta:metas[1]}),rt.job,'https://example.invalid/r1.jpg');" +
+                "call(d.id,nodes[2],JSON.stringify({ok:false,error:'模拟失败'}),rt.job,'https://example.invalid/r2.jpg');" +
+                "var mid={missing:d.photos.filter(function(p){return G.Render.isMissingImg(d,p);}).length,ra:count,imgs:document.querySelectorAll('#paper img').length,steps:d.before.length-before,pending:d.imageJobs.size};" +
+                "G.Images.onRemoteDone(d,2,1);" +
+                "var after={missing:d.photos.filter(function(p){return G.Render.isMissingImg(d,p);}).length,ra:count,imgs:document.querySelectorAll('#paper img').length,steps:d.before.length-before};" +
+                "G.Render.renderAll=origRA;" +
+                "window.__genesisAPI.onImageEnd(d.id,rt.job);var jobsAfter=G.App.active().imageJobs.size;" +
+                "return JSON.stringify({bad:bad,mid:mid,after:after,jobsAfter:jobsAfter});})()");
+        JsonNode rbj = Json.treeOrNull(rb);
+        boolean remoteBatchOk = rbj != null && rbj.path("bad").path("missing").asInt() == 3 && rbj.path("bad").path("ra").asInt() == 0
+                && rbj.path("mid").path("missing").asInt() == 1 && rbj.path("mid").path("ra").asInt() == 0 && rbj.path("mid").path("imgs").asInt() == 3 && rbj.path("mid").path("pending").asInt() == 1
+                && rbj.path("after").path("missing").asInt() == 1 && rbj.path("after").path("ra").asInt() == 1 && rbj.path("after").path("imgs").asInt() == 3 && rbj.path("after").path("steps").asInt() == 1
+                && rbj.path("jobsAfter").asInt() == 0;
+        check("远程图片批量下载：票据/来源地址不匹配与重复回执无效；逐张只局部替换对应图片，整批仅重绘 1 次、仅记 1 条撤销快照（失败项保留占位）", remoteBatchOk, rb);
+        String rundo = eval("(function(){var d=G.App.active();G.Model.undo(d);return d.photos.filter(function(p){return G.Render.isMissingImg(d,p);}).length;})()");
+        check("远程图片批处理可一步撤销（撤销后 3 张远程图片全部恢复为占位）", rundo != null && rundo.trim().equals("3"), "missingAfterUndo=" + rundo);
+        app.js("G.Model.redo(G.App.active())"); Thread.sleep(250);
+        forceCloseActive(); forceCloseActive(); Thread.sleep(300);
+
+        // ---------- 7) 源代码模式保护：单一状态 / 三选一续接弹窗 / 源码内 Ctrl+S 只处理一次（P0-05） ----------
+        app.js("G.App.newBlankDoc()"); Thread.sleep(250); String sA = activeId();
+        app.js("(function(){var d=G.App.active();d.title='源码文档A';d.chapters[0].kids[0].text='源码原始内容';G.Render.renderAll(d);G.Model.changed(d,'structure');})()");
+        app.js("G.App.newBlankDoc()"); Thread.sleep(250); String sB = activeId();
+        Path srcSave = work.resolve("源码快捷键.geditor");
+        Files.deleteIfExists(srcSave);
+        GenesisApp.projects.setFilePathForTest(sA, srcSave.toString());
+        app.js("G.App.activateDoc(" + GenesisApp.jsStr(sA) + ");G.Source.open()");
+        Thread.sleep(700);
+        JsonNode sOpen = evalTree("({appOn:G.App.sourceOn,isOpen:G.Source.isOpen(),docId:G.Source.docId(),btn:document.getElementById('btnSource').classList.contains('active')})");
+        check("打开源代码模式后 App.sourceOn 与源码状态同步（单一状态来源）", sOpen != null && sOpen.path("appOn").asBoolean() && sOpen.path("isOpen").asBoolean() && sA != null && sA.equals(sOpen.path("docId").asText()) && sOpen.path("btn").asBoolean(), String.valueOf(sOpen));
+        app.js("(function(){var ta=document.getElementById('srcArea');ta.value=ta.value.replace('源码原始内容','源码已修改未应用');ta.dispatchEvent(new Event('input',{bubbles:true}));})()");
+        Thread.sleep(450);
+        // 7.1 切标签：弹三选一；选「继续编辑」→ 不切换，源码保持打开
+        app.js("G.App.activateDoc(" + GenesisApp.jsStr(sB) + ")"); Thread.sleep(450);
+        JsonNode sp = evalTree("({modal:G.util.isModalOpen(),btns:Array.from(document.querySelectorAll('#modalRoot .modal-foot .btn')).map(function(b){return b.textContent.trim();}),active:G.App.activeId,srcOpen:G.Source.isOpen()})");
+        boolean srcPromptOk = sp != null && sp.path("modal").asBoolean() && sA != null && sA.equals(sp.path("active").asText()) && sp.path("srcOpen").asBoolean();
+        if (sp != null) { String all = sp.path("btns").toString(); srcPromptOk = srcPromptOk && all.contains("继续编辑") && all.contains("放弃修改") && all.contains("应用修改"); }
+        check("源代码有未应用修改时切换文章：弹出「继续编辑 / 放弃修改 / 应用修改」三选一，未选择前不切换", srcPromptOk, String.valueOf(sp));
+        clickModalButton("继续编辑"); Thread.sleep(400);
+        check("选择「继续编辑」后保持原文章与源码修改", "1".equals(app.js("(G.App.activeId===" + GenesisApp.jsStr(sA) + " && G.Source.isOpen() && G.Source.isDirty() && !G.util.isModalOpen())?'1':'0'")));
+        // 7.2 新建 / 导出：同样先弹窗，选继续编辑后不新建、不打开导出
+        app.js("window.__docCount=G.App.docs.length;G.App.newBlankDoc()"); Thread.sleep(400);
+        clickModalButton("继续编辑"); Thread.sleep(350);
+        check("源代码未应用时新建文章：先弹窗询问，选择「继续编辑」后不新建", "1".equals(app.js("(G.App.docs.length===window.__docCount && G.App.activeId===" + GenesisApp.jsStr(sA) + ")?'1':'0'")));
+        app.js("G.ExportUI.open()"); Thread.sleep(400);
+        clickModalButton("继续编辑"); Thread.sleep(350);
+        check("源代码未应用时打开导出对话框：先弹窗询问，选择「继续编辑」后不打开导出", "1".equals(app.js("(!document.querySelector('#exportOpts') && G.Source.isOpen())?'1':'0'")));
+        // 7.3 关闭所属文章：选择继续编辑后不关闭
+        app.js("G.App.closeDoc(" + GenesisApp.jsStr(sA) + ")"); Thread.sleep(400);
+        clickModalButton("继续编辑"); Thread.sleep(350);
+        check("源代码未应用时关闭所属文章：先弹窗询问，选择「继续编辑」后不关闭", "1".equals(app.js("(G.App.docs.some(function(d){return d.id===" + GenesisApp.jsStr(sA) + ";}) && G.Source.isOpen())?'1':'0'")));
+        // 7.4 源码框内 Ctrl+S：只处理一次——先应用源码再保存工程，不残留二次弹窗
+        app.js("(function(){var ta=document.getElementById('srcArea');ta.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,cancelable:true,key:'s',code:'KeyS',ctrlKey:true}));})()");
+        boolean srcSaved = waitJs("!G.Source.isOpen() && G.App.active().id===" + GenesisApp.jsStr(sA) + " && !G.App.active().dirty", 12000);
+        Thread.sleep(300);
+        String savedText = "";
+        if (Files.exists(srcSave)) { try (ZipFile zip = new ZipFile(srcSave.toFile())) { savedText = new String(zip.getInputStream(zip.getEntry("document.json")).readAllBytes(), StandardCharsets.UTF_8); } }
+        check("源码框内按 Ctrl+S 只处理一次：应用源码并直接保存工程，不出现第二次询问弹窗", srcSaved && !"1".equals(app.js("G.util.isModalOpen()?'1':'0'")) && savedText.contains("源码已修改未应用"), "saved=" + srcSaved + " modal=" + app.js("G.util.isModalOpen()?'1':'0'") + " hasText=" + savedText.contains("源码已修改未应用"));
+        JsonNode sApplied = evalTree("({open:G.Source.isOpen(),appOn:G.App.sourceOn,text:G.Render.plainText(G.App.active())})");
+        check("应用源代码后关闭源码视图、状态复位，修改写入所属文档", sApplied != null && !sApplied.path("open").asBoolean() && !sApplied.path("appOn").asBoolean() && sApplied.path("text").asText().contains("源码已修改未应用"), String.valueOf(sApplied));
+        // 7.5 弹窗选择「应用修改」后自动继续原操作（切到 B）
+        app.js("G.Source.open()"); Thread.sleep(600);
+        app.js("(function(){var ta=document.getElementById('srcArea');ta.value=ta.value.replace('源码已修改未应用','源码应用后切换');ta.dispatchEvent(new Event('input',{bubbles:true}));})()");
+        Thread.sleep(300);
+        app.js("G.App.activateDoc(" + GenesisApp.jsStr(sB) + ")"); Thread.sleep(450);
+        clickModalButton("应用修改");
+        boolean switched = waitJs("G.App.activeId===" + GenesisApp.jsStr(sB) + " && !G.Source.isOpen()", 5000);
+        String textA = app.js("(function(){var d=G.App.docs.filter(function(x){return x.id===" + GenesisApp.jsStr(sA) + ";})[0];return d?G.Render.plainText(d):'';})()");
+        check("弹窗选择「应用修改」：修改应用到 A 并自动继续切换到 B（源码视图关闭）", switched && textA != null && textA.contains("源码应用后切换") && "1".equals(app.js("(G.App.docs.filter(function(x){return x.id===" + GenesisApp.jsStr(sA) + ";})[0].dirty)?'1':'0'")), "textA=" + (textA == null ? "null" : textA.substring(0, Math.min(80, textA.length()))));
+        // 7.6 弹窗选择「放弃修改」后自动继续（从 A 切到 B，且 A 内容不变）
+        app.js("G.App.activateDoc(" + GenesisApp.jsStr(sA) + ")"); Thread.sleep(400);
+        app.js("G.Source.open()"); Thread.sleep(600);
+        app.js("(function(){var ta=document.getElementById('srcArea');ta.value=ta.value.replace('源码应用后切换','这段源码将被放弃');ta.dispatchEvent(new Event('input',{bubbles:true}));})()");
+        Thread.sleep(300);
+        app.js("G.App.activateDoc(" + GenesisApp.jsStr(sB) + ")"); Thread.sleep(450);
+        clickModalButton("放弃修改");
+        boolean switched2 = waitJs("G.App.activeId===" + GenesisApp.jsStr(sB) + " && !G.Source.isOpen()", 5000);
+        String textA2 = app.js("(function(){var d=G.App.docs.filter(function(x){return x.id===" + GenesisApp.jsStr(sA) + ";})[0];return d?G.Render.plainText(d):'';})()");
+        check("弹窗选择「放弃修改」：源码修改被丢弃（A 内容不变）并自动继续切换到 B", switched2 && textA2 != null && textA2.contains("源码应用后切换") && !textA2.contains("这段源码将被放弃"), textA2 == null ? "null" : textA2.substring(0, Math.min(80, textA2.length())));
+        // 7.7 编辑器内「取消」按钮：确认放弃后关闭源码视图
+        app.js("G.App.activateDoc(" + GenesisApp.jsStr(sA) + ")"); Thread.sleep(400);
+        app.js("G.Source.open()"); Thread.sleep(600);
+        app.js("(function(){var ta=document.getElementById('srcArea');ta.value=ta.value+'<!-- x -->';ta.dispatchEvent(new Event('input',{bubbles:true}));})()");
+        Thread.sleep(300);
+        app.js("document.getElementById('srcCancel').click()"); Thread.sleep(450);
+        clickModalButton("放弃修改"); Thread.sleep(450);
+        check("取消源代码模式（确认放弃）后状态复位", "1".equals(app.js("(function(){return (!G.Source.isOpen() && !G.App.sourceOn && document.getElementById('sourceView').hidden)?'1':'0';})()")));
+        forceCloseActive(); forceCloseActive(); Thread.sleep(250);
+        Files.deleteIfExists(srcSave);
+
+        // ---------- 8) 退出流程：「保留草稿并退出」/「放弃修改并退出」（P0-02 JS 流程） ----------
+        app.js("G.App.newBlankDoc()"); Thread.sleep(250);
+        String eDoc = activeId();
+        String exitDataUrl = makeDataUrl(220, 140, "png", new Color(24, 91, 212), new Color(255, 200, 90), "退出草稿图");
+        app.js("(function(){var d=G.App.active();d.title='保留草稿测试文章';var m=JSON.parse(window.__host.addAssetFromDataUrl(d.id," + GenesisApp.jsStr(exitDataUrl) + ",'exit.png'));G.Images.insertImageNodes(d,[m],null);var n=null;d.nodes.forEach(function(x){if(G.isText(x)&&!n)n=x;});G.Edit.focusLeaf(d,n,0,0);document.execCommand('insertText',false,'退出前最后一段草稿文字');G.Chrome.updateTitle();})()");
+        Thread.sleep(300);
+        app.js("(function(){window.__exitKeep=null;window.__origConfirmExit=G.Bridge.confirmExit;G.Bridge.confirmExit=function(k){window.__exitKeep=k;};})()");
+        app.js("window.__genesisAPI.requestClose()"); Thread.sleep(500);
+        clickModalButton("保留草稿并退出");
+        boolean flushed = false;
+        for (int i = 0; i < 120; i++) { if ("1".equals(app.js("(window.__exitKeep===true)?'1':'0'"))) { flushed = true; break; } Thread.sleep(100); }
+        Path draftFile = GenesisApp.paths.draftsDir.resolve(eDoc).resolve("draft.json");
+        String draftText = Files.exists(draftFile) ? Files.readString(draftFile, StandardCharsets.UTF_8) : "";
+        long draftAssets = Files.isDirectory(draftFile.getParent().resolve("assets")) ? Files.list(draftFile.getParent().resolve("assets")).count() : 0;
+        check("退出对话框「保留草稿并退出」：先立即写入最新草稿（文字+图片）完成后再通知宿主保留草稿退出", flushed && draftText.contains("退出前最后一段草稿文字") && draftText.contains("exit.png") && draftAssets >= 1, "keep=" + app.js("String(window.__exitKeep)") + " draft=" + Files.exists(draftFile) + " assets=" + draftAssets);
+        app.js("G.Bridge.confirmExit=window.__origConfirmExit;");
+        app.js("(function(){window.__exitKeep=null;window.__origConfirmExit=G.Bridge.confirmExit;G.Bridge.confirmExit=function(k){window.__exitKeep=k;};window.__genesisAPI.requestClose();})()");
+        Thread.sleep(500);
+        clickModalButton("放弃修改并退出"); Thread.sleep(500);
+        clickModalButton("确认放弃"); Thread.sleep(500);
+        check("退出对话框「放弃修改并退出」：二次确认后传入 keepDrafts=false（宿主清理草稿）", "1".equals(app.js("(window.__exitKeep===false)?'1':'0'")));
+        app.js("G.Bridge.confirmExit=window.__origConfirmExit;");
+        forceCloseActive(); Thread.sleep(200);
+
+        // ---------- 8b) 无效草稿拒写（P1-02 防护） ----------
+        app.js("G.App.newBlankDoc()"); Thread.sleep(250);
+        String badDoc = activeId();
+        app.js("(function(){var d=G.App.active();if(d._autosaveTimer){clearTimeout(d._autosaveTimer);d._autosaveTimer=null;}})()");
+        app.js("window.__host.autosave(" + GenesisApp.jsStr(badDoc) + ",'{\"docId\":\"" + badDoc + "\",\"chapters\":\"oops\"}','{}','w-bad')");
+        Thread.sleep(700);
+        Path badDraft = GenesisApp.paths.draftsDir.resolve(badDoc).resolve("draft.json");
+        check("宿主拒绝写入无效草稿（缺少 chapters 的损坏内容不会生成/覆盖草稿文件）", !Files.exists(badDraft), badDraft.toString());
+        forceCloseActive(); Thread.sleep(200);
+
+        // ---------- 9) 长图分卷 / 缺图报错（P0-06） ----------
+        app.js("G.App.newBlankDoc()"); Thread.sleep(250);
+        String tDoc = activeId();
+        app.js("(function(){var d=G.App.active();d.title='超长文章分卷测试';function mk(){return G.Model.newNodeId(d,'n');}var kids=[];var style='margin:0 0 18px;font-size:16px;line-height:1.8;color:#1d1d1f;';var sent='这是一段用于测试超长文章长图分卷导出的正文内容，确保每一卷都完整覆盖文章的全部段落而不被截断。';for(var i=0;i<260;i++){kids.push({id:mk(),tag:'p',style:style,text:'第'+(i+1)+'段：'+sent+sent+sent});}d.chapters[0].kids=kids;G.Render.renderAll(d);G.Model.changed(d,'structure');})()");
+        Thread.sleep(500);
+        Path volDir = work.resolve("vol");
+        Files.createDirectories(volDir);
+        Path volTarget = volDir.resolve("超长文章_长图.png");
+        String volRes = GenesisApp.exports.exportLongImageTo(tDoc, Json.write(Json.obj("format", "png", "imgWidth", 750, "scale", 2, "quality", 0.9, "fileName", "超长文章_长图")), volTarget);
+        JsonNode vr = Json.treeOrNull(volRes);
+        File[] volFiles = volDir.toFile().listFiles((dir, n) -> n.startsWith("超长文章_长图") && n.endsWith(".png"));
+        int totalVolH = 0, volCount = volFiles == null ? 0 : volFiles.length;
+        boolean allOk = volCount >= 2;
+        int lastVolBottomInk = 0;
+        if (volFiles != null && volFiles.length > 0) {
+            java.util.Arrays.sort(volFiles, java.util.Comparator.comparing(File::getName));
+            for (File vf : volFiles) {
+                BufferedImage im = ImageIO.read(vf);
+                if (im == null || im.getWidth() != 1500 || im.getHeight() > 60000) { allOk = false; continue; }
+                totalVolH += im.getHeight();
+            }
+            BufferedImage last = ImageIO.read(volFiles[volFiles.length - 1]);
+            if (last != null) {
+                int y0 = Math.max(0, last.getHeight() - 260), y1 = last.getHeight() - 20;
+                for (int y = y0; y < y1 && y < last.getHeight(); y += 2) for (int x = 80; x < last.getWidth() - 80 && x < last.getWidth(); x += 4) { int rgb = last.getRGB(x, y); int r = (rgb >> 16) & 255, g2 = (rgb >> 8) & 255, b2 = rgb & 255; if (r < 200 || g2 < 200 || b2 < 200) lastVolBottomInk++; }
+            }
+        }
+        check("超长文章导出长图：自动拆分为多张连续 PNG（不再截断），每张宽 1500px 且高度不超限", vr != null && vr.path("ok").asBoolean(false) && volCount >= 2 && allOk && totalVolH > 60000, "volumes=" + volCount + " totalHpx=" + totalVolH + " result=" + (volRes == null ? "" : volRes.substring(0, Math.min(240, volRes.length()))));
+        check("长图分卷完整性：最后一卷底部仍有正文内容（结尾未被截断）", lastVolBottomInk > 20, "bottomInk=" + lastVolBottomInk);
+        // 缺图/损坏图片：新增一张图片节点（不在主界面渲染，避免 WebKit 缓存命中原图），
+        // 随即把宿主资源字节破坏为无效数据（元数据仍存在），导出时应检测到加载失败并中止
+        JsonNode extra = Json.treeOrNull(app.js("(function(){var d=G.App.active();var m=JSON.parse(window.__host.addAssetFromDataUrl(d.id," + GenesisApp.jsStr(makeDataUrl(180, 100, "png", new Color(24, 91, 212), new Color(160, 200, 250), "broken")) + ",'broken.png'));G.Images.addAsset(d,m);var ph={id:G.Model.newNodeId(d,'n'),style:'display:block;width:100%;height:120px;',pic:m.id};d.chapters[0].kids.push(ph);G.Model.index(d);G.Model.changed(d,'structure');return JSON.stringify({id:m.id});})()"));
+        String broken = extra == null ? "" : extra.path("id").asText("");
+        String brk = app.js("String(window.__host.testBreakAsset(" + GenesisApp.jsStr(tDoc) + "," + GenesisApp.jsStr(broken) + "))");
+        Log.info("[selftest] testBreakAsset => " + brk + " broken=" + broken);
+        Path ghostOut = volDir.resolve("broken.png");
+        String brokenRes = GenesisApp.exports.exportLongImageTo(tDoc, Json.write(Json.obj("format", "png", "imgWidth", 750, "scale", 2, "quality", 0.9)), ghostOut);
+        JsonNode br = Json.treeOrNull(brokenRes);
+        check("导出时图片加载失败会明确报错并中止（不生成缺图/不完整的文件）", "OK".equals(brk) && br != null && !br.path("ok").asBoolean(true) && br.path("error").asText().contains("图片") && !Files.exists(ghostOut), "break=" + brk + " " + brokenRes);
+        forceCloseActive();
+        try (var st = Files.walk(volDir)) { st.sorted(java.util.Comparator.reverseOrder()).forEach(p -> { try { Files.deleteIfExists(p); } catch (Exception ignored) { } }); }
+    }
+
+    /** 两进程测试（一）：构造未保存文章 → 写入草稿 → 以「保留草稿并退出」方式正常退出（run() 末尾调用 confirmExit(true)）。 */
+    private void stageDraftExit() throws Exception {
+        app.js("G.App.newBlankDoc()"); Thread.sleep(300);
+        String docId = activeId();
+        String du = makeDataUrl(200, 130, "png", new Color(24, 91, 212), new Color(255, 200, 90), "保留草稿退出");
+        app.js("(function(){var d=G.App.active();d.title='保留草稿并退出的文章';var m=JSON.parse(window.__host.addAssetFromDataUrl(d.id," + GenesisApp.jsStr(du) + ",'draft-exit.png'));G.Images.insertImageNodes(d,[m],null);var n=null;d.nodes.forEach(function(x){if(G.isText(x)&&!n)n=x;});G.Edit.focusLeaf(d,n,0,0);document.execCommand('insertText',false,'保留草稿退出的正文');G.Chrome.updateTitle();})()");
+        Thread.sleep(300);
+        app.js("G.App.runAutosave(G.App.active())");
+        Path df = GenesisApp.paths.draftsDir.resolve(docId).resolve("draft.json");
+        boolean okDraft = false;
+        for (int i = 0; i < 100; i++) { if (Files.exists(df) && Files.readString(df, StandardCharsets.UTF_8).contains("保留草稿退出的正文")) { okDraft = true; break; } Thread.sleep(100); }
+        Thread.sleep(300);
+        check("准备：未保存文章已写入草稿（含图片）", okDraft, df.toString());
+    }
+
+    /** 两进程测试（二）：新进程启动后应自动恢复「保留草稿并退出」的文章（文字 + 图片，dirty 未保存状态）。 */
+    private void stageDraftExitRecover() throws Exception {
+        GenesisApp.projects.startup(new ArrayList<>());
+        boolean rec = waitJs("G.App.docs.length>=1 && G.App.active() && G.Render.plainText(G.App.active()).indexOf('保留草稿退出的正文')>=0", 12000);
+        Thread.sleep(1500);
+        JsonNode st = evalTree("(function(){var d=G.App.active();if(!d)return null;var imgs=Array.from(document.querySelectorAll('#paper img'));return {title:d.title,photos:d.photos.length,loaded:imgs.filter(function(i){return i.complete&&i.naturalWidth>0;}).length,missing:d.photos.filter(function(p){return G.Render.isMissingImg(d,p);}).length,dirty:d.dirty,text:G.Render.plainText(d)};})()");
+        check("「保留草稿并退出」后重新启动：自动恢复未保存的文章（文字 + 图片，保持未保存状态）", rec && st != null && st.path("text").asText().contains("保留草稿退出的正文") && st.path("photos").asInt() == 1 && st.path("loaded").asInt() == 1 && st.path("missing").asInt() == 0 && st.path("dirty").asBoolean(), st == null ? "null" : st.toString());
+        shot("reliability-draft-restored");
     }
 
     public int run() {
@@ -1589,6 +2034,9 @@ public final class AcceptanceRunner {
             else if ("robot".equals(stage)) stageRobot();
             else if ("welcome".equals(stage)) stageWelcome();
             else if ("update".equals(stage)) stageUpdate();
+            else if ("reliability".equals(stage)) stageReliability();
+            else if ("draft-exit".equals(stage)) stageDraftExit();
+            else if ("draft-exit-recover".equals(stage)) stageDraftExitRecover();
             else if ("reopen".equals(stage)) stageReopen();
             else step("未知阶段 " + stage, false);
         } catch (Throwable e) {
@@ -1613,6 +2061,13 @@ public final class AcceptanceRunner {
             // 正常退出：走与用户关闭窗口相同的清理与确认流程
             Log.info("[selftest] 正常退出并写入会话记录");
             GenesisApp.INSTANCE.confirmExit();
+            try { Thread.sleep(6000); } catch (InterruptedException ignored) { }
+            return code;
+        }
+        if ("draft-exit".equals(stage)) {
+            // 以「保留草稿并退出」方式正常退出：保留草稿与会话记录，供下一进程验证自动恢复
+            Log.info("[selftest] 以保留草稿并退出方式正常退出");
+            GenesisApp.INSTANCE.confirmExit(true);
             try { Thread.sleep(6000); } catch (InterruptedException ignored) { }
             return code;
         }

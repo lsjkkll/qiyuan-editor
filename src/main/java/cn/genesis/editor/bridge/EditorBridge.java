@@ -50,7 +50,13 @@ public final class EditorBridge {
     public void closedDoc(String docId) { projects.closedDoc(docId); }
     public void registerDoc(String docId, String title) { projects.registerDoc(docId, title); }
     public void closeWindow() { GenesisApp.INSTANCE.confirmExit(); }
-    public void confirmExit() { GenesisApp.INSTANCE.confirmExit(); }
+    public void confirmExit() { GenesisApp.INSTANCE.confirmExit(false); }
+    /** 保留草稿并退出：草稿与未保存文章会在下次启动恢复。 */
+    public void confirmExitKeepDrafts() { GenesisApp.INSTANCE.confirmExit(true); }
+    /** 导出分享副本（仅含正文使用的图片），完成后 api.onExportDone 回调。 */
+    public void exportSlimCopy(String docId) { projects.exportSlimCopy(docId); }
+    /** 仅自检模式：破坏某个资源的字节，用于验证导出时图片加载失败的报错路径。 */
+    public String testBreakAsset(String docId, String assetId) { return projects.testBreakAsset(docId, assetId); }
     /** 是否处于自检/自动化测试模式（页面据此跳过启动时的自动检查更新，避免测试依赖网络与弹窗）。 */
     public boolean isTestMode() { return GenesisApp.INSTANCE != null && GenesisApp.INSTANCE.testMode; }
     /** 检查更新（异步，完成后回调 api.onUpdateInfo）。 */
@@ -78,17 +84,19 @@ public final class EditorBridge {
     // ---------------- 工程与文件 ----------------
     public void openFileDialog() { projects.openFileDialog(); }
     public void openPath(String path) { projects.openPath(path); }
-    public void saveDoc(String docId, boolean saveAs) { projects.saveDoc(docId, Boolean.TRUE.equals(saveAs)); }
-    public void autosave(String docId, String docJson, String stateJson) { projects.autosave(docId, docJson, stateJson); }
+    /** 请求保存工程；requestId 由页面生成，宿主在 onSaveResult 回调中原样带回，页面据此忽略过期回执。 */
+    public boolean saveDoc(String docId, boolean saveAs, String requestId) { projects.saveDoc(docId, Boolean.TRUE.equals(saveAs), requestId); return true; }
+    public boolean autosave(String docId, String docJson, String stateJson, String requestId) { projects.autosave(docId, docJson, stateJson, requestId); return true; }
     public String importHtmlText(String html, String title) { return projects.importHtmlTextToJson(html, title); }
     public String convertFragment(String html) { return projects.convertFragment(html); }
 
     // ---------------- 图片 ----------------
-    public void requestImage(String docId, String action, String targetId) { projects.requestImageDialog(docId, action, targetId); }
-    public void requestInsertImages(String docId, String targetId) { projects.requestInsertImagesDialog(docId, targetId); }
-    public void pasteImageRequest(String docId, String action, String targetId) { projects.pasteImageRequest(docId, action, targetId); }
-    public void downloadRemoteImages(String docId, String listJson) { projects.downloadRemoteImages(docId, listJson); }
-    public void relinkImage(String docId, String nodeId) { projects.relinkImageDialog(docId, nodeId); }
+    // 图片请求带任务票据 job：回调原样带回，页面据此校验结果归属并丢弃过期/重复回执；返回 false 表示用户取消（不会再有回调）
+    public boolean requestImage(String docId, String action, String targetId, String job) { return projects.requestImageDialog(docId, action, targetId, job); }
+    public boolean requestInsertImages(String docId, String targetId, String job) { return projects.requestInsertImagesDialog(docId, targetId, job); }
+    public boolean pasteImageRequest(String docId, String action, String targetId, String job) { return projects.pasteImageRequest(docId, action, targetId, job); }
+    public boolean downloadRemoteImages(String docId, String listJson, String job) { return projects.downloadRemoteImages(docId, listJson, job); }
+    public boolean relinkImage(String docId, String nodeId, String job) { return projects.relinkImageDialog(docId, nodeId, job); }
     public String saveImageAs(String docId, String assetId, String suggestedName) { return projects.saveImageAsDialog(docId, assetId, suggestedName); }
     public String exportPictures(String docId, String listJson, String fileName) { return projects.exportPicturesDialog(docId, listJson, fileName); }
     public String cropAsset(String docId, String assetId, double l, double t, double r, double b, double rot, String op) {
@@ -99,14 +107,14 @@ public final class EditorBridge {
     public String createPerfAsset(String docId, double width, double height, double quality, double seed) { return projects.createPerfAsset(docId, (int) width, (int) height, quality, (int) seed); }
 
     // ---------------- 导出 ----------------
-    public String exportSingleHtml(String docId, String articleHtml, String title, String optsJson) {
-        return exports.exportSingleHtml(docId, articleHtml, title, optsJson);
+    public void exportSingleHtml(String docId, String articleHtml, String title, String optsJson) {
+        exports.exportSingleHtml(docId, articleHtml, title, optsJson);
     }
-    public String exportHtmlFolder(String docId, String articleHtml, String title, String css, String optsJson) {
-        return exports.exportHtmlFolder(docId, articleHtml, title, css, optsJson);
+    public void exportHtmlFolder(String docId, String articleHtml, String title, String css, String optsJson) {
+        exports.exportHtmlFolder(docId, articleHtml, title, css, optsJson);
     }
-    public String exportPasteKit(String docId, String articleHtml, String title, String plainText) {
-        return exports.exportPasteKit(docId, articleHtml, title, plainText);
+    public void exportPasteKit(String docId, String articleHtml, String title, String plainText) {
+        exports.exportPasteKit(docId, articleHtml, title, plainText);
     }
     public void exportLongImage(String docId, String optsJson) { exports.exportLongImage(docId, optsJson); }
     public void exportPdf(String docId, String optsJson) { exports.exportPdf(docId, optsJson); }
@@ -174,9 +182,9 @@ public final class EditorBridge {
     }
     public void openFolder(String path) { showItemInFolder(path); }
     public String getSettings() { return settings.jsonWithInfo(GenesisApp.paths.dataDir, GenesisApp.VERSION); }
-    public void setSettings(String json) { settings.merge(json); }
+    public boolean setSettings(String json) { return settings.merge(json); }
     public String getAppInfo() {
-        return Json.write(Json.obj("name", "起源图文编辑器", "version", GenesisApp.VERSION, "dataDir", GenesisApp.paths.dataDir.toAbsolutePath().toString(), "platform", System.getProperty("os.name", "")));
+        return Json.write(Json.obj("name", "起源图文编辑器", "version", GenesisApp.VERSION, "dataDir", GenesisApp.paths.dataDir.toAbsolutePath().toString(), "platform", System.getProperty("os.name", ""), "buildTime", GenesisApp.BUILD_TIME, "gitCommit", GenesisApp.GIT_COMMIT));
     }
     public String getRecents() { return settings.recentsJson(); }
     public void removeRecent(String path) { settings.removeRecent(path); }

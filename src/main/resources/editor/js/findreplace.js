@@ -179,7 +179,7 @@
   function open(replaceMode) {
     const d = doc();
     if (!d) return;
-    if (G.App.sourceOn && G.Source) G.Source.close();
+    if (G.App.sourceOn && !G.Source.promptApplyBeforeLeave(() => open(replaceMode))) return;
     if (G.App.fullPreview) G.App.toggleFullPreview();
     if (d.state.mode === 'read') G.App.setMode('edit');
     st.open = true; st.replaceMode = !!replaceMode;

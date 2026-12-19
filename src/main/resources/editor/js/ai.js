@@ -159,7 +159,7 @@
   function open() {
     const doc = active();
     if (!doc) { U.toast('请先打开或新建一篇文章', true); return; }
-    if (G.App.sourceOn && G.Source) G.Source.close();
+    if (G.App.sourceOn && !G.Source.promptApplyBeforeLeave(open)) return;
     docRef = doc; step = 1; model = null; aiText = ''; decisions.clear();
     api = U.modal({ title: 'AI 润色辅助', xwide: true, className: 'ai-modal', html: '<div id="aiBody"></div>', footer: false });
     render();

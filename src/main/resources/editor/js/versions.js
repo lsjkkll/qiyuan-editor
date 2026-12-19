@@ -6,16 +6,19 @@
 
   function doc() { return G.App.active(); }
 
-  function sigOf(doc) {
-    try { return G.Model.serialize(doc).length + ':' + G.Render.plainText(doc).length + ':' + (doc.title || ''); } catch (e) { return ''; }
-  }
-  function fullSig(doc) { try { return G.Render.plainText(doc) + '|' + JSON.stringify((doc.chapters || []).map(c => [c.tag, c.style, c.name])); } catch (e) { return ''; } }
+  /** 文档内容签名：使用完整模型序列化（标题、全局 CSS、全部节点的文字/图片引用/样式/表格属性），
+   *  因此换图、改颜色、改标题、改表格、改章节样式等都会被视为新版本。 */
+  function fullSig(doc) { try { return G.Model.serialize(doc); } catch (e) { return ''; } }
 
-  function create(doc, kind, note, silent) {
+  /** 创建历史快照。snapshot 为实际写入的内容（保存工程时由写队列记录）；未提供时取当前文档序列化。 */
+  function create(doc, kind, note, silent, snapshot) {
     if (!doc) return null;
-    const meta = G.Bridge.createVersion(doc.id, G.Model.serialize(doc), kind || 'manual', note || '');
+    const content = snapshot || G.Model.serialize(doc);
+    // 保存时快照：内容与上一次快照完全相同则不重复生成（比较的是实际写入磁盘的内容，而非此刻编辑区状态）
+    if (kind === 'save' && doc._lastVersionSig === content) return null;
+    const meta = G.Bridge.createVersion(doc.id, content, kind || 'manual', note || '');
     if (meta && meta.id) {
-      doc._lastVersionSig = fullSig(doc);
+      doc._lastVersionSig = content;
       if (!silent) U.toast('已保存为历史版本');
       return meta;
     }
@@ -30,16 +33,17 @@
       if (doc.dirty && doc._lastVersionSig !== fullSig(doc) && (doc.chapters || []).length) create(doc, 'close', '关闭前自动快照', true);
     } catch (e) { console.warn('auto snapshot failed', e); }
   }
-  /** 保存工程成功后自动快照（仅在内容变化时） */
-  function onSaved(doc) {
+  /** 保存工程成功后自动快照（仅在内容变化时）；snapshot 为本次实际写入的内容快照 */
+  function onSaved(doc, snapshot) {
     if (!doc) return;
     try {
-      if (doc._lastVersionSig !== fullSig(doc)) create(doc, 'save', '保存工程时自动快照', true);
+      const content = snapshot || fullSig(doc);
+      if (doc._lastVersionSig !== content) create(doc, 'save', '保存工程时自动快照', true, content);
     } catch (e) { }
   }
   function onImported(doc) {
     if (!doc) return;
-    try { create(doc, 'import', '导入完成时的初始版本', true); doc._lastVersionSig = fullSig(doc); } catch (e) { }
+    try { create(doc, 'import', '导入完成时的初始版本', true); } catch (e) { }
   }
 
   function flatten(d) {
@@ -110,7 +114,7 @@
   function open() {
     const cur = doc();
     if (!cur) { U.toast('请先打开或新建一篇文章', true); return; }
-    if (G.App.sourceOn && G.Source) G.Source.close();
+    if (G.App.sourceOn && !G.Source.promptApplyBeforeLeave(open)) return;
     let list = [], filter = 'all';
     const api = U.modal({
       title: '历史版本 · ' + G.App.shortTitleOf(cur), wide: true, className: 'ver-modal',

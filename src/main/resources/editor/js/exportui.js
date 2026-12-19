@@ -59,7 +59,7 @@
   function open() {
     const d = G.App.active();
     if (!d) { U.toast('请先打开或新建一篇文章', true); return; }
-    if (G.App.sourceOn && G.Source) G.Source.close();
+    if (G.App.sourceOn && !G.Source.promptApplyBeforeLeave(open)) return;
     U.modal({
       title: '导出与发布', wide: true, html: buildDialogHtml(),
       buttons: [{ label: '关闭', cls: 'outline' }],
@@ -100,6 +100,7 @@
   }
 
   function runExport(kind, o) {
+    if (G.App.sourceOn && !G.Source.promptApplyBeforeLeave(() => runExport(kind, o))) return;
     const doc = G.App.active();
     if (!doc) return;
     if (G.App.splitOn) G.App.toggleSplit();
@@ -109,16 +110,16 @@
       css: a.css, author: (G.App.settings && G.App.settings.author) || '华东交通大学 Genesis 起源智能车队'
     };
     try {
-      let res = null;
+      // 单文件 HTML / HTML+素材文件夹 / 公众号粘贴版 / 长图 / PDF 均在后台线程执行，完成后通过 onExportDone 回调
       if (kind === 'singleHtml') {
-        res = G.Bridge.exportSingleHtml(doc.id, a.html, a.title, JSON.stringify(Object.assign({}, base, { embed: true })));
-        if (res) onExportDone(res);
+        U.toast('正在导出单文件 HTML，请稍候…（图片较多时需要十余秒）', false, 4500);
+        G.Bridge.call('exportSingleHtml', [doc.id, a.html, a.title, JSON.stringify(Object.assign({}, base, { embed: true }))]);
       } else if (kind === 'htmlFolder') {
-        res = G.Bridge.exportHtmlFolder(doc.id, a.html, a.title, a.css, JSON.stringify(base));
-        if (res) onExportDone(res);
+        U.toast('正在导出 HTML + 素材文件夹，请稍候…', false, 4500);
+        G.Bridge.call('exportHtmlFolder', [doc.id, a.html, a.title, a.css, JSON.stringify(base)]);
       } else if (kind === 'pasteKit') {
-        res = G.Bridge.exportPasteKit(doc.id, a.html, a.title, a.plain);
-        if (res) onExportDone(res);
+        U.toast('正在导出公众号粘贴版，请稍候…', false, 4500);
+        G.Bridge.call('exportPasteKit', [doc.id, a.html, a.title, a.plain]);
       } else if (kind === 'project') {
         G.App.saveActive(true);
       } else if (kind === 'longPng' || kind === 'longJpg') {
@@ -137,7 +138,7 @@
   function copyWechat() {
     const doc = G.App.active();
     if (!doc) { U.toast('请先打开或新建一篇文章', true); return; }
-    if (G.App.sourceOn && G.Source) G.Source.close();
+    if (G.App.sourceOn && !G.Source.promptApplyBeforeLeave(copyWechat)) return;
     if (doc.state.mode !== 'edit' && doc.state.mode !== 'read') return;
     const a = gatherArticle(doc);
     const res = G.Bridge.copyWechat(doc.id, a.html, a.plain);

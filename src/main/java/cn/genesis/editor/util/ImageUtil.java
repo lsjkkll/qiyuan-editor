@@ -191,7 +191,9 @@ public final class ImageUtil {
         BufferedImage src = decode(b);
         if (src == null) return b;
         int w = src.getWidth(), h = src.getHeight();
-        double scale = maxWidth > 0 && w > maxWidth ? (double) maxWidth / w : 1.0;
+        // maxWidth 语义为“最长边上限”：宽度或高度任一超过上限都按最长边等比缩放（竖版长图同样生效）
+        int longest = Math.max(w, h);
+        double scale = maxWidth > 0 && longest > maxWidth ? (double) maxWidth / longest : 1.0;
         if (scale < 1.0) {
             int nw = (int) Math.round(w * scale), nh = Math.max(1, (int) Math.round(h * scale));
             boolean alpha = src.getColorModel().hasAlpha() && "image/png".equals(mime);

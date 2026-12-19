@@ -37,7 +37,17 @@ $mvn = Join-Path $Root ".toolchain\apache-maven-3.9.16\bin\mvn.cmd"
 if (-not (Test-Path $mvn)) { $mvn = "mvn" }
 Write-Host "使用 Maven：$mvn"
 
-$mvnArgs = @("-B", "package")
+# 若当前目录位于 Git 仓库中，把提交号写入 jar MANIFEST（关于对话框显示）
+$gitCommit = "dev"
+try {
+    $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    $gOut = & git rev-parse --short HEAD 2>$null | Out-String
+    $gCode = $LASTEXITCODE; $ErrorActionPreference = $prevEap
+    if ($gCode -eq 0 -and $gOut.Trim()) { $gitCommit = $gOut.Trim() }
+} catch { }
+Write-Host "Git 提交：$gitCommit"
+
+$mvnArgs = @("-B", "package", "-Dgit.commit=$gitCommit")
 if ($SkipTests) { $mvnArgs += "-DskipTests" }
 $ErrorActionPreference = "Continue"
 & $mvn @mvnArgs
@@ -45,4 +55,4 @@ $code = $LASTEXITCODE
 $ErrorActionPreference = "Stop"
 if ($code -ne 0) { throw "Maven 构建失败（退出码 $code）" }
 Write-Host ""
-Write-Host "构建完成：target\GenesisEditor-1.0.1.jar ；依赖库：target\lib"
+Write-Host "构建完成：target\GenesisEditor-1.0.2.jar ；依赖库：target\lib"

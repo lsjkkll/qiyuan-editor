@@ -45,4 +45,11 @@ public final class AppPaths {
         Log.init(p.logsDir.resolve("genesis.log"));
         return p;
     }
+
+    /** 单元测试用：直接指定数据目录，不触碰真实用户目录与日志。 */
+    static AppPaths forTest(Path dataDir) {
+        AppPaths p = new AppPaths(dataDir.toAbsolutePath());
+        try { Files.createDirectories(p.dataDir); } catch (IOException ignored) { }
+        return p;
+    }
 }

@@ -302,6 +302,8 @@
   }
 
   function applyTemplate(tpl, mode) {
+    // 源代码有未应用修改时先三选一，选择应用/放弃后自动继续应用模板（含「新建文章」模式）
+    if (G.App.sourceOn && !G.Source.promptApplyBeforeLeave(() => applyTemplate(tpl, mode))) return;
     const cur = active();
     if (!tpl || !tpl.doc) { U.toast('模板内容为空', true); return; }
     const keyToAssetId = {};
@@ -321,7 +323,7 @@
       U.toast('已根据「' + tpl.name + '」新建文章，点击文字即可修改');
     } else {
       if (!cur) { U.toast('请先打开一篇文章，或选择「新建文章」', true); return; }
-      if (G.App.sourceOn && G.Source) G.Source.close();
+      if (G.App.sourceOn && !G.Source.promptApplyBeforeLeave(() => applyTemplate(tpl, mode))) return;
       G.Model.remember(cur);
       const src = materialize(tpl, cur, null, keyToAssetId);
       const chapters = (src.chapters || []).map(ch => {

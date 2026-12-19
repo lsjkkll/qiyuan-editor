@@ -47,7 +47,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * 起源图文编辑器 JavaFX 宿主：窗口 + 单个 WebView（界面与编辑内核）+ 受限桥接 + genesis:// 资源协议。
  */
 public class GenesisApp extends Application {
-    public static final String VERSION = "1.0.1";
+    public static final String VERSION = "1.0.2";
+    /** 构建时间与 Git 提交（由 jar MANIFEST 写入，见 pom.xml / scripts/build.ps1） */
+    public static String BUILD_TIME = "";
+    public static String GIT_COMMIT = "";
     public static GenesisApp INSTANCE;
     public static AppPaths paths;
     public static SettingsService settings;
@@ -100,6 +103,7 @@ public class GenesisApp extends Application {
             else if ("--testmode".equals(a)) { testMode = true; }
             else if (!a.startsWith("--")) openArgs.add(a);
         }
+        loadBuildInfo();
         paths = AppPaths.init();
         Log.info("启动起源图文编辑器 v" + VERSION + " 数据目录=" + paths.dataDir);
         settings = new SettingsService(paths);
@@ -197,12 +201,33 @@ public class GenesisApp extends Application {
     }
 
     /** 允许关闭窗口（JS 确认后调用，或自检结束）。 */
-    public void confirmExit() {
+    private static void loadBuildInfo() {
+        try (InputStream in = GenesisApp.class.getResourceAsStream("/META-INF/MANIFEST.MF")) {
+            if (in == null) return;
+            java.util.jar.Manifest mf = new java.util.jar.Manifest(in);
+            java.util.jar.Attributes a = mf.getMainAttributes();
+            if (a.getValue("Build-Time") != null) BUILD_TIME = a.getValue("Build-Time");
+            if (a.getValue("Git-Commit") != null) GIT_COMMIT = a.getValue("Git-Commit");
+        } catch (Exception ignored) { }
+    }
+
+    public void confirmExit() { confirmExit(false); }
+
+    /** keepDrafts=true 表示“保留草稿并退出”（草稿与会话保留，下次启动恢复）；false 为放弃/保存后退出（清理草稿）。 */
+    public void confirmExit(boolean keepDrafts) {
+        if (allowClose) return;
+        try {
+            projects.onAppExit(keepDrafts);
+        } catch (Exception e) {
+            // 会话文件写入失败：保持窗口打开并保持草稿原样，由用户重试或另选「保存工程并退出」
+            Log.error("无法保存退出会话，已取消退出", e);
+            callApi("showToast", "保存会话失败，已取消退出。请检查数据目录的磁盘空间与权限后重试。", true, 6000);
+            return;
+        }
         allowClose = true;
-        try { projects.onAppExit(); } catch (Exception e) { Log.warn("退出清理失败：" + e.getMessage()); }
         Platform.runLater(() -> { stage.close(); Platform.exit(); });
-        // 兜底：若 JavaFX 因某些原因未退出，强制结束进程
-        Thread t = new Thread(() -> { try { Thread.sleep(1500); } catch (InterruptedException ignored) { } Runtime.getRuntime().halt(0); }, "genesis-exit");
+        // 兜底：若 JavaFX 因某些原因未退出，强制结束进程（保留足够时间让正常退出流程完成）
+        Thread t = new Thread(() -> { try { Thread.sleep(4000); } catch (InterruptedException ignored) { } Runtime.getRuntime().halt(0); }, "genesis-exit");
         t.setDaemon(true);
         t.start();
     }

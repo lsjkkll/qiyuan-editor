@@ -16,7 +16,7 @@ public class ProjectManifest {
     public String format = FORMAT;
     public int formatVersion = FORMAT_VERSION;
     public String app = "Genesis Editor";
-    public String appVersion = "1.0.1";
+    public String appVersion = "1.0.2";
     public String docId;
     public String title;
     public String createdAt;

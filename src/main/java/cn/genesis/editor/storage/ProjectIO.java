@@ -42,6 +42,12 @@ import java.util.zip.ZipOutputStream;
  */
 public class ProjectIO {
     public static final long MAX_DOC_JSON = 64L * 1024 * 1024;
+    /** 单个图片资源上限 */
+    public static final long MAX_ASSET_BYTES = 128L * 1024 * 1024;
+    /** 全部图片资源累计大小上限（大工程导入保护，约 900MB） */
+    public static final long MAX_TOTAL_ASSET_BYTES = 900L * 1024 * 1024;
+    /** 图片资源数量上限 */
+    public static final int MAX_ASSET_COUNT = 2000;
 
     public static class LoadedProject {
         public ProjectManifest manifest;
@@ -71,13 +77,25 @@ public class ProjectIO {
             if (doc.docId == null || doc.docId.isEmpty()) doc.docId = manifest.docId != null ? manifest.docId : Ids.docId();
             AssetStore store = new AssetStore();
             if (manifest.assets != null) {
+                if (manifest.assets.size() > MAX_ASSET_COUNT) {
+                    throw new IOException("工程内图片数量过多（" + manifest.assets.size() + " 个，超过上限 " + MAX_ASSET_COUNT + "），已中止打开以保护内存。原始文件未被修改。");
+                }
+                long totalBytes = 0;
                 for (AssetMeta meta : manifest.assets) {
                     if (meta == null || meta.id == null || meta.file == null) continue;
                     String path = cn.genesis.editor.importer.ZipBundle.normalize(meta.file);
                     if (path == null) { lp.warnings.add("已忽略不安全的资源路径：" + meta.file); continue; }
                     ZipEntry ae = zip.getEntry(path);
                     if (ae == null) { lp.warnings.add("工程内缺少图片资源：" + meta.file); continue; }
-                    byte[] data = readEntryBytes(zip, ae, 128L * 1024 * 1024);
+                    // 读取前先检查条目声明大小，避免把超大资源读入内存后才发现超限
+                    if (ae.getSize() > MAX_ASSET_BYTES) {
+                        throw new IOException("工程内图片资源过大：" + meta.file + "（" + ae.getSize() + " 字节，超过单张上限 128MB），已中止打开以保护内存。");
+                    }
+                    byte[] data = readEntryBytes(zip, ae, MAX_ASSET_BYTES);
+                    totalBytes += data.length;
+                    if (totalBytes > MAX_TOTAL_ASSET_BYTES) {
+                        throw new IOException("工程内图片资源总大小超过上限（" + (MAX_TOTAL_ASSET_BYTES / 1024 / 1024) + "MB），已中止打开以保护内存。原始文件未被修改。");
+                    }
                     meta.file = path;
                     if (meta.size == 0) meta.size = data.length;
                     store.put(new Asset(meta, data));

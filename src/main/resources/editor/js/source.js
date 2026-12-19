@@ -6,7 +6,7 @@
   const VOID = { img: 1, br: 1, hr: 1, col: 1, input: 1, meta: 1, link: 1 };
   const DROP = { script: 1, style: 1, iframe: 1, object: 1, embed: 1, form: 1, input: 1, button: 1, select: 1, textarea: 1, link: 1, meta: 1, base: 1, svg: 1, canvas: 1, video: 1, audio: 1, source: 1, template: 1, noscript: 1, dialog: 1 };
   const BLOCK = { section: 1, div: 1, article: 1, p: 1, h1: 1, h2: 1, h3: 1, h4: 1, h5: 1, h6: 1, ul: 1, ol: 1, li: 1, blockquote: 1, figure: 1, figcaption: 1, table: 1, thead: 1, tbody: 1, tfoot: 1, tr: 1, td: 1, th: 1, pre: 1, hr: 1, colgroup: 1, col: 1 };
-  const st = { open: false, view: 'split', dirty: false, orig: '' };
+  const st = { open: false, view: 'split', dirty: false, orig: '', owner: null, revision: 0, docId: null, prompt: false };
 
   function doc() { return G.App.active(); }
   function $id(id) { return document.getElementById(id); }
@@ -506,7 +506,7 @@
     });
     area.addEventListener('keydown', e => {
       if (e.key === 'Tab' && !e.ctrlKey && !e.altKey) { e.preventDefault(); const s = area.selectionStart, en = area.selectionEnd; area.setRangeText('  ', s, en, 'end'); area.dispatchEvent(new Event('input', { bubbles: true })); }
-      if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) { e.preventDefault(); e.stopPropagation(); apply(); }
+      // Ctrl+S 由 document 捕获阶段统一处理（应用源码并保存工程），这里不再单独响应，避免重复触发
     });
     const host = $id('sourceView');
     host.querySelectorAll('[data-sv]').forEach(b => b.addEventListener('click', () => setView(b.dataset.sv)));
@@ -527,21 +527,58 @@
     if (st.open) { $id('srcArea') && $id('srcArea').focus(); return; }
     if (G.App.fullPreview) G.App.toggleFullPreview();
     if (G.Find && G.Find.isOpen()) G.Find.close();
+    if (d.imageJobs && d.imageJobs.size) { U.toast('请等图片处理完成后再编辑源代码'); return; }
     if (d.state.mode === 'read') G.App.setMode('edit');
-    st.open = true; st.dirty = false;
+    st.open = true; st.dirty = false; st.docId = d.id;
+    st.owner = d; st.revision = d.rev || 0; st.prompt = false;
     st.orig = toSource(d);
     document.body.classList.add('source-on');
     const host = $id('sourceView');
     host.hidden = false;
     layout(); attach();
+    if (G.App.refreshModeButtons) G.App.refreshModeButtons();
     setTimeout(() => { const a = $id('srcArea'); if (a) a.focus(); }, 40);
     U.closeMenus();
   }
   function close() {
-    st.open = false; st.dirty = false;
+    if (prevTimer) { clearTimeout(prevTimer); prevTimer = null; }
+    st.open = false; st.dirty = false; st.docId = null; st.owner = null; st.revision = 0; st.prompt = false;
     const host = $id('sourceView');
     if (host) { host.hidden = true; host.innerHTML = ''; }
     document.body.classList.remove('source-on');
+    if (G.App.refreshModeButtons) G.App.refreshModeButtons();
+  }
+  /** 不询问直接关闭（用于确认放弃后） */
+  function forceClose() { close(); }
+  function isOpen() { return !!st.open; }
+  function isDirty() { return !!(st.open && st.dirty); }
+  function docId() { return st.docId || null; }
+  /**
+   * 离开源代码模式前的统一守卫（切标签、新建/打开、关闭、保存、退出、打开其它对话框等）：
+   * 无修改→直接关闭源码视图并继续；有未应用修改→弹窗让用户选择「继续编辑 / 放弃修改 / 应用修改」，
+   * 选择放弃或应用成功后自动继续原来的操作（next 回调）；选择继续编辑（或关闭弹窗）则保持源码视图并调用 onCancel。
+   */
+  function promptApplyBeforeLeave(next, onCancel) {
+    if (!st.open) return true;
+    if (!st.dirty) { close(); return true; }
+    if (st.prompt) return false;
+    st.prompt = true;
+    let handled = false;
+    const finish = (fn) => {
+      if (handled) return; handled = true; st.prompt = false;
+      try { if (fn) fn(); } catch (e) { console.error(e); }
+    };
+    U.modal({
+      title: '有未应用的源代码修改',
+      html: '<p>是否将修改应用到《' + esc((st.owner && st.owner.title) || '未命名文章') + '》？放弃后这些源码修改将丢失。</p>',
+      buttons: [
+        { label: '继续编辑', cls: 'outline', onClick: () => finish(() => { if (onCancel) onCancel(); }) },
+        { label: '放弃修改', cls: 'outline danger-txt', onClick: () => finish(() => { close(); if (next) next(); }) },
+        { label: '应用修改', cls: 'primary', onClick: () => finish(() => { if (apply() && next) next(); }) }
+      ],
+      onClose: () => { if (!handled) finish(() => { if (onCancel) onCancel(); }); }
+    });
+    return false;
   }
   async function cancel() {
     if (st.dirty) {
@@ -551,13 +588,19 @@
     close();
   }
   function apply() {
-    const d = doc();
+    // 始终应用回打开源码时所属的那篇文档；若已不是当前文章或文章在此期间被改动过则拒绝，避免写错文档或覆盖新修改
+    const d = st.owner;
+    const activeDoc = doc();
     const area = $id('srcArea');
-    if (!d || !area) return;
+    if (!d || !area) return false;
+    if (activeDoc !== d || G.App.activeId !== d.id || (d.rev || 0) !== st.revision) {
+      U.toast('原文章已变化或不再是当前文章，无法覆盖。请先复制并保留当前源代码。', true, 4500);
+      return false;
+    }
     const src = area.value.trim();
-    if (!src) { U.toast('源代码为空，已取消应用（不会清空文章）', true, 3600); return; }
+    if (!src) { U.toast('源代码为空，已取消应用（不会清空文章）', true, 3600); return false; }
     let built;
-    try { built = parseToChapters(d, src); } catch (e) { U.toast('解析失败：' + e.message + '，已保留原内容', true, 4500); return; }
+    try { built = parseToChapters(d, src); } catch (e) { U.toast('解析失败：' + e.message + '，已保留原内容', true, 4500); return false; }
     const { chapters, ctx } = built;
     // 内容丢失保护：原文章有文字/图片，而新源码解析不出任何文字与图片
     let newText = 0, newImg = 0;
@@ -565,9 +608,9 @@
     const hadContent = (d.chapters || []).some(ch => { let f = false; G.Model.walk(ch, n => { if (G.isImage(n) || (G.isText(n) && R.plain(R.runsOf(n)).trim())) f = true; }); return f; });
     if (hadContent && newText === 0 && newImg === 0) {
       U.toast('源代码中没有可识别的正文内容，为避免丢失内容已取消应用', true, 4500);
-      return;
+      return false;
     }
-    if (!chapters.some(ch => (ch.kids || []).length)) { U.toast('源代码中没有可显示的内容，已取消应用', true, 4000); return; }
+    if (!chapters.some(ch => (ch.kids || []).length)) { U.toast('源代码中没有可显示的内容，已取消应用', true, 4000); return false; }
     G.Model.remember(d);
     d.chapters = chapters;
     d.selected = null; d.multi = []; d.collapsed = {};
@@ -576,16 +619,8 @@
     G.Render.renderAll(d);
     G.Model.changed(d, 'structure');
     U.toast('已应用源代码修改' + (ctx.dropped ? '（已移除 ' + ctx.dropped + ' 个不兼容元素）' : '') + '，可用 Ctrl+Z 撤销', false, 3600);
-  }
-
-  // 保存/导出前调用：若源码有未应用修改则阻止并提示
-  function promptApplyBeforeLeave() {
-    if (st.open && st.dirty) {
-      U.toast('源代码有未应用的修改：请先点击「应用并返回」或「取消」', true, 3600);
-      return false;
-    }
     return true;
   }
 
-  G.Source = { open, close, apply, cancel, promptApplyBeforeLeave, toSource, formatHtml, highlight, checkErrors };
+  G.Source = { open, close: cancel, cancel, forceClose, isOpen, isDirty, docId, apply, promptApplyBeforeLeave, toSource, formatHtml, highlight, checkErrors };
 })(window.G = window.G || {});

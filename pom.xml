@@ -6,7 +6,7 @@
 
   <groupId>cn.genesis</groupId>
   <artifactId>genesis-editor</artifactId>
-  <version>1.0.1</version>
+  <version>1.0.2</version>
   <packaging>jar</packaging>
   <name>Genesis Editor</name>
   <description>起源图文编辑器 —— 面向微信公众号图文的 Windows 桌面可视化编辑器</description>
@@ -21,6 +21,8 @@
     <jsoup.version>1.18.1</jsoup.version>
     <pdfbox.version>2.0.31</pdfbox.version>
     <junit.version>5.10.2</junit.version>
+    <git.commit>dev</git.commit>
+    <maven.build.timestamp.format>yyyy-MM-dd HH:mm</maven.build.timestamp.format>
   </properties>
 
   <dependencies>
@@ -108,6 +110,8 @@
             <manifestEntries>
               <Implementation-Title>Genesis Editor</Implementation-Title>
               <Implementation-Version>${project.version}</Implementation-Version>
+              <Build-Time>${maven.build.timestamp}</Build-Time>
+              <Git-Commit>${git.commit}</Git-Commit>
             </manifestEntries>
           </archive>
         </configuration>

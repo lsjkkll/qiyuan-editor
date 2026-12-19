@@ -64,18 +64,21 @@
     main.innerHTML = '';
     main.appendChild(frag);
     const imgs = Array.from(main.querySelectorAll('img'));
-    let left = imgs.length, done = false;
-    const finish = () => { if (!done) { done = true; window.__expReady = true; } };
+    let left = imgs.length, failed = 0, done = false;
+    window.__expMissing = 0; window.__expFailed = 0;
+    // 只有全部图片加载结束（成功或失败）才标记 ready；超时未完成的，将剩余数量暴露给宿主以便中止导出而不是静默截缺图
+    const finish = () => { if (!done) { done = true; window.__expReady = true; window.__expMissing = left; window.__expFailed = failed; } };
     if (!left) { setTimeout(finish, 60); return 'OK'; }
-    const check = () => { if (--left <= 0) setTimeout(finish, 90); };
+    const check = () => { if (--left <= 0) setTimeout(finish, 120); };
     imgs.forEach(im => {
-      if (im.complete && im.naturalWidth > 0) check();
-      else {
+      if (im.complete) {
+        if (im.naturalWidth > 0) check(); else { failed++; check(); }
+      } else {
         im.addEventListener('load', check, { once: true });
-        im.addEventListener('error', check, { once: true });
+        im.addEventListener('error', () => { failed++; check(); }, { once: true });
       }
     });
-    setTimeout(finish, 8000);
+    setTimeout(finish, 30000);
     return 'OK';
   };
   window.__expHeight = function () {

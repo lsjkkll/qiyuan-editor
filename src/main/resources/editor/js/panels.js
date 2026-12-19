@@ -112,9 +112,8 @@
     const item = libraryItems.find(x => x.id === itemId);
     if (!item) return;
     if (item.type === 'image') {
-      G.Images.pending = { docId: doc.docId, action: 'library', targetId: doc.selected || '' };
       const meta = G.Bridge.jcall('libraryInsert', [doc.docId, item.id, doc.selected || '']);
-      if (meta && meta.id) G.Images.onImageChosen(doc, 'library', meta);
+      if (meta && meta.id) G.Images.onImageChosen(doc, 'library', meta, doc.selected || '', G.App.activeChapter);
       else U.toast('插入素材失败', true);
       return;
     }
@@ -187,6 +186,7 @@
       }
       add('保存工程', 'save', 'Ctrl+S', () => G.App.saveActive(false));
       add('另存为…', 'disk', 'Ctrl+Shift+S', () => G.App.saveActive(true));
+      add('导出分享副本（仅含正文使用的图片）…', 'archive', '', () => { const d = G.App.active(); if (d) G.Bridge.exportSlimCopy(d.id); });
       sep();
       add('历史版本…', 'history', '', () => G.Versions && G.Versions.open());
       add('导出…', 'download', 'Ctrl+E', () => G.ExportUI.open());

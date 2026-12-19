@@ -38,6 +38,20 @@
     try { return JSON.parse(s); } catch (e) { console.warn('[bridge] bad json from ' + name, e); return null; }
   }
 
+  let imageSeq = 0;
+  function truthy(v) { return v === true || v === 'true'; }
+  // 图片请求票据：每次请求生成唯一 job id，并记录发起时的目标节点与所在章节；
+  // 宿主回调必须携带同一 job 与 target，页面据此丢弃过期、重复或归属不符的结果。
+  function imageRequest(method, args, target) {
+    const doc = G.App.docs.find(d => d.id === args[0]);
+    if (!doc) return false;
+    const id = 'img' + (++imageSeq);
+    const pending = doc.imageJobs || (doc.imageJobs = new Map());
+    pending.set(id, { target, node: doc.nodes.get(target), chapter: G.App.activeChapter });
+    if (!truthy(call(method, args.concat(id)))) pending.delete(id);
+    return true;
+  }
+
   G.Bridge = {
     get available() { return !!host(); },
     has(name) { const raw = host(); return !!raw && typeof raw[name] === 'function'; },
@@ -53,19 +67,21 @@
     // --- 工程与文件 ---
     openFileDialog() { call('openFileDialog'); },
     openPath(path) { call('openPath', [path]); },
-    saveDoc(docId, saveAs) { call('saveDoc', [docId, !!saveAs]); },
-    saveDocAs(docId) { call('saveDoc', [docId, true]); },
-    autosave(docId, docJson, stateJson) { call('autosave', [docId, docJson, stateJson || '{}']); },
+    saveDoc(docId, saveAs, id) { return call('saveDoc', [docId, !!saveAs, id == null ? '' : id]); },
+    saveDocAs(docId) { return call('saveDoc', [docId, true, '']); },
+    autosave(docId, docJson, stateJson, id) { return call('autosave', [docId, docJson, stateJson || '{}', id == null ? '' : id]); },
     uploadImportHtmlText(html, title) { return jcall('importHtmlText', [String(html), title || '粘贴的 HTML']); },
     importFragment(html) { return jcall('convertFragment', [String(html || '')]); },
     closeWindow() { call('closeWindow'); },
+    confirmExit(keepDrafts) { call(keepDrafts ? 'confirmExitKeepDrafts' : 'confirmExit'); },
+    exportSlimCopy(docId) { call('exportSlimCopy', [docId]); },
     toggleFullscreen() { call('toggleFullscreen'); },
     // --- 图片相关 ---
-    requestImage(docId, action, targetId) { call('requestImage', [docId, action, targetId || '']); },
-    requestInsertImages(docId, targetId) { call('requestInsertImages', [docId, targetId || '']); },
-    pasteImageRequest(docId, action, targetId) { call('pasteImageRequest', [docId, action || 'paste', targetId || '']); },
-    downloadRemoteImages(docId, srcListJson) { call('downloadRemoteImages', [docId, srcListJson]); },
-    relinkImage(docId, nodeId) { call('relinkImage', [docId, nodeId]); },
+    requestImage(docId, action, targetId) { return imageRequest('requestImage', [docId, action, targetId || ''], targetId || ''); },
+    requestInsertImages(docId, targetId) { return imageRequest('requestInsertImages', [docId, targetId || ''], targetId || ''); },
+    pasteImageRequest(docId, action, targetId) { return imageRequest('pasteImageRequest', [docId, action || 'paste', targetId || ''], targetId || ''); },
+    downloadRemoteImages(docId, srcListJson) { return imageRequest('downloadRemoteImages', [docId, srcListJson], ''); },
+    relinkImage(docId, nodeId) { return imageRequest('relinkImage', [docId, nodeId], nodeId || ''); },
     saveImageAs(docId, assetId, suggestedName) { return jcall('saveImageAs', [docId, assetId, suggestedName || '图片']); },
     exportPictures(docId, listJson, fileName) { return jcall('exportPictures', [docId, listJson, fileName || '配图']); },
     cropAsset(docId, assetId, l, t, r, b, rot, op) { return jcall('cropAsset', [docId, assetId, l, t, r, b, rot, op || 'crop']); },
@@ -109,7 +125,7 @@
     openFolder(path) { call('openFolder', [path]); },
     getSettings() { return jcall('getSettings', []) || {}; },
     setSettings(json) { return jcall('setSettings', [json || '{}']); },
-    getAppInfo() { return jcall('getAppInfo', []) || { version: '1.0.1' }; },
+    getAppInfo() { return jcall('getAppInfo', []) || { version: '1.0.2' }; },
     checkUpdate(manual) { call('checkUpdate', [!!manual]); },
     isTestMode() { const r = call('isTestMode'); return r === true || r === 'true'; },
     openUrl(url) { call('openUrl', [String(url || '')]); },

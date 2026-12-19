@@ -907,13 +907,13 @@ public class HtmlArticleImporter {
         try {
             if (low.startsWith("file:")) {
                 Path p = Path.of(URI.create(src.replace(" ", "%20")));
-                if (Files.isRegularFile(p)) bytes = Files.readAllBytes(p);
+                if (Files.isRegularFile(p)) bytes = readLocalLimited(p);
                 origin = "file";
             } else {
                 String rel = src;
                 if (rel.matches("^[A-Za-z]:[\\\\/].*")) {
                     Path p = Path.of(rel);
-                    if (Files.isRegularFile(p)) bytes = Files.readAllBytes(p);
+                    if (Files.isRegularFile(p)) bytes = readLocalLimited(p);
                     origin = "file";
                 } else {
                     // 相对路径：优先 ZIP，其次 HTML 所在目录
@@ -927,7 +927,7 @@ public class HtmlArticleImporter {
                     if (bytes == null && ctx.baseDir != null) {
                         for (String cand : new String[]{rel, decoded}) {
                             Path p = ctx.baseDir.resolve(cand).normalize();
-                            if (Files.isRegularFile(p)) { bytes = Files.readAllBytes(p); break; }
+                            if (Files.isRegularFile(p)) { bytes = readLocalLimited(p); break; }
                         }
                     }
                 }
@@ -940,6 +940,12 @@ public class HtmlArticleImporter {
             return r;
         }
         return storeAsset(ctx, bytes, origin, r.remoteUrl, r);
+    }
+
+    /** 读取本地图片前先检查大小，超过 32MB 上限直接拒绝，避免把超大文件整体读入内存。 */
+    private static byte[] readLocalLimited(Path p) throws IOException {
+        if (Files.size(p) > ImageUtil.MAX_IMAGE_BYTES) throw new IOException("图片超过 32MB 大小限制");
+        return Files.readAllBytes(p);
     }
 
     static Resolved storeAsset(Ctx ctx, byte[] bytes, String origin, String sourceUrl, Resolved r) {

@@ -222,16 +222,71 @@ public final class ProjectService {
         catch (Throwable e) { Log.warn("片段转换失败: " + e.getMessage()); return "{\"nodes\":[]}"; }
     }
 
-    /** 打开 .geditor 工程（如存在更新的自动保存草稿则恢复草稿）。 */
+    /** 查找当前已在标签中打开、指向该路径的会话（规范化路径相同，或经文件系统确认为同一文件）。 */
+    private DocSession ownerOf(Path path) throws IOException {
+        Path norm = path.toAbsolutePath().normalize();
+        for (DocSession other : registry.all()) {
+            Path file = other.filePath;
+            if (file != null && (file.toAbsolutePath().normalize().equals(norm)
+                    || (Files.exists(file) && Files.exists(norm) && Files.isSameFile(file, norm)))) return other;
+        }
+        return null;
+    }
+
+    private Path ownerMarker(String id) { return GenesisApp.paths.dataDir.resolve("owners").resolve(safeId(id) + ".owner"); }
+
+    /**
+     * 工程文件的持久归属标识：复制工程文件会连同内部 docId 一起复制，若直接沿用会让原稿与副本共用草稿与历史版本目录。
+     * 在数据目录记录“标识 → 文件路径”的归属标记：同一路径沿用原标识；不同路径（物理副本，或移动/改名后的文件）
+     * 得到确定性的 copy-&lt;uuid&gt; 独立标识。标记持久化在磁盘上，应用重启后依然有效。
+     */
+    private String claimIdentity(String id, Path file) throws IOException {
+        String path = file.toAbsolutePath().normalize().toString();
+        if (id == null || !id.matches("[a-zA-Z0-9_-]{1,100}")) id = Ids.docId();
+        for (int attempt = 0; attempt < 3; attempt++) {
+            Path marker = ownerMarker(id);
+            if (!Files.exists(marker)) {
+                Files.createDirectories(marker.getParent());
+                IoUtil.writeAtomic(marker, path.getBytes(StandardCharsets.UTF_8));
+                return id;
+            }
+            String owner = Files.readString(marker, StandardCharsets.UTF_8).trim();
+            if (owner.equals(path)) return id;
+            id = "copy-" + java.util.UUID.nameUUIDFromBytes((id + "|" + path.toLowerCase(java.util.Locale.ROOT)).getBytes(StandardCharsets.UTF_8));
+        }
+        throw new IOException("工程标识冲突，请使用新文件名");
+    }
+
+    private static boolean samePath(String a, Path b) {
+        try { return Path.of(a).toAbsolutePath().normalize().equals(b.toAbsolutePath().normalize()); }
+        catch (Exception e) { return false; }
+    }
+
+    /** 打开 .geditor 工程（如存在同一文件更新的自动保存草稿则恢复草稿）。 */
     public void openProject(Path p, boolean allowDraft) throws IOException {
-        ProjectIO.LoadedProject lp = projectIO.load(p);
+        Path abs = p.toAbsolutePath().normalize();
+        DocSession opened = ownerOf(abs);
+        if (opened != null) {
+            // 同一个工程文件已在本进程中打开：直接切换到已有标签，不重新加载（保留尚未保存的修改）
+            Log.info("工程已在标签中打开，切换现有标签: " + abs);
+            GenesisApp.callApi("activateDoc", opened.docId);
+            return;
+        }
+        ProjectIO.LoadedProject lp = projectIO.load(abs);
         ArticleDocument doc = lp.doc;
-        String docId = doc.docId != null && !doc.docId.isBlank() ? doc.docId : lp.manifest.docId;
-        if (docId == null || docId.isBlank()) docId = Ids.docId();
+        String rawId = doc.docId != null && !doc.docId.isBlank() ? doc.docId : lp.manifest.docId;
+        String claimed = claimIdentity(rawId, abs);
+        String docId = claimed;
+        if (registry.get(docId) != null) {
+            // 归属标记被清理等极端情况：绝不覆盖已打开的会话，分配独立运行时文档 id
+            do { docId = Ids.docId(); } while (registry.get(docId) != null);
+        }
+        if (!claimed.equals(rawId)) Log.info("检测到工程副本或移动后的文件（原 id=" + rawId + "），使用独立标识 id=" + docId + " : " + abs);
         doc.docId = docId;
         DocSession s = registry.getOrCreate(docId);
+        s.fileId = claimed;
         copyStore(lp.assets, s.store);
-        s.filePath = p.toAbsolutePath();
+        s.filePath = abs;
         s.title = doc.title == null ? "" : doc.title;
         s.sourceType = "project";
         ProjectManifest mf = lp.manifest != null ? lp.manifest : new ProjectManifest();
@@ -242,7 +297,9 @@ public final class ProjectService {
         ObjectNode stateNode = null;
         if (allowDraft) {
             Draft d = loadDraft(docId);
-            if (d != null && d.savedAt > Files.getLastModifiedTime(p).toMillis()) {
+            // 只恢复明确属于当前文件、且不早于工程文件修改时间的草稿（避免把别的副本/旧文件的草稿恢复进来）
+            if (d != null && d.filePath != null && samePath(d.filePath, abs)
+                    && d.savedAt >= Files.getLastModifiedTime(abs).toMillis()) {
                 for (AssetMeta am : d.assets) {
                     s.draftAssets.add(am.id);
                     if (!s.store.contains(am.id)) {
@@ -263,8 +320,8 @@ public final class ProjectService {
         }
         ObjectNode meta = Json.obj();
         meta.put("docId", docId);
-        meta.put("filePath", p.toAbsolutePath().toString());
-        meta.put("fileName", p.getFileName().toString());
+        meta.put("filePath", abs.toString());
+        meta.put("fileName", abs.getFileName().toString());
         meta.put("sourceType", "project");
         meta.put("dirty", recovered);
         meta.put("isRecovery", recovered);
@@ -275,9 +332,9 @@ public final class ProjectService {
         if (!recovered && lp.warnings != null && !lp.warnings.isEmpty()) {
             GenesisApp.callApi("showToast", "工程已打开，但有提示：" + String.join("；", lp.warnings), true, 5200);
         }
-        GenesisApp.settings.addRecent(p, doc.title != null && !doc.title.isBlank() ? doc.title : p.getFileName().toString());
-        rememberDir(p);
-        Log.info("打开工程: " + p + " rec=" + recovered);
+        GenesisApp.settings.addRecent(abs, doc.title != null && !doc.title.isBlank() ? doc.title : abs.getFileName().toString());
+        rememberDir(abs);
+        Log.info("打开工程: " + abs + " rec=" + recovered);
     }
 
     private ObjectNode buildBundle(ArticleDocument doc, DocSession s, ObjectNode meta, ObjectNode report, ObjectNode state) {
@@ -311,9 +368,9 @@ public final class ProjectService {
     private Path draftFile(String docId) { return draftDir(docId).resolve("draft.json"); }
     private Path draftAssetFile(String docId, String assetId) { return draftDir(docId).resolve("assets").resolve(safeId(assetId) + ".bin"); }
 
-    public void autosave(String docId, String docJson, String stateJson) {
+    public void autosave(String docId, String docJson, String stateJson, String requestId) {
         DocSession s = registry.get(docId);
-        if (s == null) { GenesisApp.callApi("onAutosaveResult", docId, false, "", "文档未打开"); return; }
+        if (s == null) { GenesisApp.callApi("onAutosaveResult", docId, false, "", "文档未打开", requestId); return; }
         GenesisApp.pool.submit(() -> {
             try {
                 synchronized (s.lock) {
@@ -329,22 +386,24 @@ public final class ProjectService {
                     ObjectNode draft = Json.obj();
                     draft.put("docId", docId);
                     draft.put("title", s.title);
-                    if (s.filePath != null) draft.put("filePath", s.filePath.toString()); else draft.putNull("filePath");
+                    if (s.filePath != null) draft.put("filePath", s.filePath.toAbsolutePath().normalize().toString()); else draft.putNull("filePath");
                     long now = System.currentTimeMillis();
                     draft.put("savedAt", now);
                     JsonNode docNode = Json.treeOrNull(docJson);
+                    if (docNode == null || !docNode.path("chapters").isArray())
+                        throw new IOException("草稿内容无效，已保留上次草稿");
                     JsonNode stNode = Json.treeOrNull(stateJson);
-                    draft.set("doc", docNode != null ? docNode : Json.obj());
+                    draft.set("doc", docNode);
                     draft.set("state", stNode != null ? stNode : Json.obj());
                     ArrayNode metas = Json.arr();
                     for (AssetMeta am : s.store.metas()) if (s.draftAssets.contains(am.id)) metas.add(Json.tree(Json.write(am)));
                     draft.set("assets", metas);
                     IoUtil.writeAtomic(draftFile(docId), Json.write(draft).getBytes(StandardCharsets.UTF_8));
                 }
-                GenesisApp.callApi("onAutosaveResult", docId, true, java.time.LocalTime.now().withNano(0).toString(), "");
+                GenesisApp.callApi("onAutosaveResult", docId, true, java.time.LocalTime.now().withNano(0).toString(), "", requestId);
             } catch (Throwable e) {
                 Log.warn("自动保存失败: " + e.getMessage());
-                GenesisApp.callApi("onAutosaveResult", docId, false, "", e.getMessage());
+                GenesisApp.callApi("onAutosaveResult", docId, false, "", e.getMessage(), requestId);
             }
         });
     }
@@ -452,8 +511,17 @@ public final class ProjectService {
         } catch (Exception e) { Log.warn("恢复草稿失败: " + e.getMessage()); }
     }
 
-    /** 退出前：清理草稿并写入下次启动要恢复的会话列表（仅已保存为工程文件的文档）。 */
-    public void onAppExit() {
+    /** 兼容旧调用：放弃草稿地退出。 */
+    public void onAppExit() { onAppExit(false); }
+
+    /**
+     * 退出前写入下次启动要恢复的会话列表。
+     * keepDrafts=false：「放弃修改并退出 / 保存后退出」——清理所有草稿，只记录已保存的工程文件；
+     * keepDrafts=true：「保留草稿并退出」——保留草稿（含未保存为工程的新文章及其图片），并在会话列表中记录所有打开的文档，
+     *                  下次启动时 openProject 会用属于同一文件且较新的草稿覆盖工程内容，无工程文件的草稿直接恢复为文章。
+     * 会话文件写入失败时抛出异常（调用方据此取消退出），且此时不会清理任何草稿。
+     */
+    public void onAppExit(boolean keepDrafts) {
         try {
             ArrayNode docs = Json.arr();
             List<DocSession> list = new ArrayList<>(registry.all());
@@ -463,19 +531,26 @@ public final class ProjectService {
             if (tabs != null && tabs.has("tabs")) tabs.get("tabs").forEach(t -> order.add(t.path("id").asText("")));
             list.sort(Comparator.comparingInt(s -> { int i = order.indexOf(s.docId); return i < 0 ? 999 : i; }));
             for (DocSession s : list) {
-                deleteDraft(s.docId);
-                if (s.filePath != null && Files.isRegularFile(s.filePath)) {
-                    ObjectNode e = Json.obj();
-                    e.put("docId", s.docId);
-                    e.put("filePath", s.filePath.toString());
-                    e.put("title", s.title == null ? "" : s.title);
-                    docs.add(e);
-                }
+                boolean savedProject = s.filePath != null && Files.isRegularFile(s.filePath);
+                if (!keepDrafts && !savedProject) continue;
+                if (keepDrafts && !savedProject && !Files.exists(draftFile(s.docId))) continue; // 无草稿且未保存的空文档不恢复
+                ObjectNode e = Json.obj();
+                e.put("docId", s.docId);
+                if (savedProject) e.put("filePath", s.filePath.toString()); else e.putNull("filePath");
+                e.put("title", s.title == null ? "" : s.title);
+                docs.add(e);
             }
             ObjectNode root = Json.obj();
             root.set("docs", docs);
+            root.put("keepDrafts", keepDrafts);
             IoUtil.writeAtomic(sessionFile, Json.write(root).getBytes(StandardCharsets.UTF_8));
-        } catch (Exception e) { Log.warn("退出清理失败: " + e.getMessage()); }
+            if (!keepDrafts) {
+                for (DocSession s : list) { synchronized (s.lock) { deleteDraft(s.docId); } }
+            }
+        } catch (Exception e) {
+            Log.warn("保存退出会话失败: " + e.getMessage());
+            throw new IllegalStateException("保存退出会话失败", e);
+        }
     }
 
     public void registerDoc(String docId, String title) {
@@ -515,10 +590,10 @@ public final class ProjectService {
         return Json.read(s, SavePayload.class);
     }
 
-    /** JS 调用：保存当前文档。saveAs=true 总是弹出另存为对话框。 */
-    public void saveDoc(String docId, boolean saveAs) {
+    /** JS 调用：保存当前文档。saveAs=true 总是弹出另存为对话框。requestId 在 onSaveResult 中原样带回。 */
+    public void saveDoc(String docId, boolean saveAs, String requestId) {
         SavePayload payload = pullSavePayload(docId);
-        if (payload == null) { GenesisApp.callApi("onSaveResult", docId, false, "", "文档未找到"); return; }
+        if (payload == null) { GenesisApp.callApi("onSaveResult", docId, false, "", "文档未找到", requestId); return; }
         DocSession s = registry.get(docId);
         Path target = null;
         if (!saveAs && s != null && s.filePath != null) target = s.filePath;
@@ -534,7 +609,7 @@ public final class ProjectService {
                 fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("起源图文工程文件 (*.geditor)", "*.geditor"));
                 return fc.showSaveDialog(GenesisApp.INSTANCE.stage);
             });
-            if (f == null) { GenesisApp.callApi("onSaveResult", docId, false, "", ""); return; }
+            if (f == null) { GenesisApp.callApi("onSaveResult", docId, false, "", "", requestId); return; }
             target = f.toPath();
             if (!target.getFileName().toString().toLowerCase().endsWith(".geditor")) target = target.resolveSibling(target.getFileName() + ".geditor");
         }
@@ -543,21 +618,35 @@ public final class ProjectService {
         GenesisApp.pool.submit(() -> {
             try {
                 Path saved = saveDocSync(docId, tgt, pl);
-                GenesisApp.callApi("onSaveResult", docId, true, saved.toString(), "");
+                GenesisApp.callApi("onSaveResult", docId, true, saved.toString(), "", requestId);
             } catch (Throwable e) {
                 Log.error("保存工程失败", e);
-                GenesisApp.callApi("onSaveResult", docId, false, "", e.getMessage() == null ? "保存失败" : e.getMessage());
+                GenesisApp.callApi("onSaveResult", docId, false, "", e.getMessage() == null ? "保存失败" : e.getMessage(), requestId);
             }
         });
     }
 
     /** 同步保存工程（后台线程或自检使用）。 */
-    public Path saveDocSync(String docId, Path target, SavePayload payload) throws Exception {
+    public synchronized Path saveDocSync(String docId, Path target, SavePayload payload) throws Exception {
         DocSession s = registry.get(docId);
         if (s == null) throw new IOException("文档未打开");
         ArticleDocument doc = Json.read(payload.doc, ArticleDocument.class);
-        doc.docId = docId;
-        Path abs = target.toAbsolutePath();
+        Path abs = target.toAbsolutePath().normalize();
+        DocSession owner = ownerOf(abs);
+        if (owner != null && owner != s) throw new IOException("目标工程正在另一个标签中编辑，请另选文件名");
+        boolean sameFile = s.filePath != null && s.filePath.toAbsolutePath().normalize().equals(abs);
+        String fileId;
+        if (s.fileId != null && sameFile) {
+            fileId = s.fileId;                                    // 普通保存：沿用该文件已绑定的归属标识
+        } else if (s.filePath != null && !sameFile) {
+            // 另存为到新文件：为新文件分叉出独立标识，原文件保留自己的标识、草稿与历史版本
+            String nid = Ids.docId();
+            while (registry.get(nid) != null) nid = Ids.docId();
+            fileId = claimIdentity(nid, abs);
+        } else {
+            fileId = claimIdentity(docId, abs);                   // 首次保存：把当前文档标识绑定到目标文件
+        }
+        doc.docId = fileId;
         synchronized (s.lock) {
             String htmlRel = HtmlAssembler.relativize(payload.html, s.store, "assets/");
             byte[] thumb = null;
@@ -567,9 +656,10 @@ public final class ProjectService {
             if (base.sourceType == null) base.sourceType = s.sourceType;
             String css = ExportService.finalCss(payload.exportCss);
             projectIO.save(abs, doc, s.store, htmlRel, thumb, base, css);
-            base.docId = docId; base.title = doc.title; base.updatedAt = Ids.nowIso(); base.assets = s.store.metas(); base.thumbnail = "preview/thumbnail.png";
+            base.docId = fileId; base.title = doc.title; base.updatedAt = Ids.nowIso(); base.assets = s.store.metas(); base.thumbnail = "preview/thumbnail.png";
             s.manifest = base;
             s.filePath = abs;
+            s.fileId = fileId;
             s.title = doc.title == null ? "" : doc.title;
             s.sourceType = "project";
             deleteDraft(docId);
@@ -577,14 +667,43 @@ public final class ProjectService {
         }
         GenesisApp.settings.addRecent(abs, doc.title != null && !doc.title.isBlank() ? doc.title : abs.getFileName().toString());
         rememberDir(abs);
-        Log.info("保存工程: " + abs + " 资源=" + s.store.size());
+        Log.info("保存工程: " + abs + " 资源=" + s.store.size() + " 文件标识=" + fileId);
         return abs;
+    }
+
+    /** 自动化测试辅助：用当前文档内容同步保存到指定路径（不弹对话框），返回 {ok, path, docId} 或 {ok:false, error}。 */
+    public String saveCopyForTest(String docId, String targetPath) {
+        SavePayload payload = pullSavePayload(docId);
+        if (payload == null) return Json.write(Json.obj("ok", false, "error", "文档未找到"));
+        try {
+            Path saved = saveDocSync(docId, Path.of(targetPath), payload);
+            String fid = "";
+            try (java.util.zip.ZipFile z = new java.util.zip.ZipFile(saved.toFile())) {
+                JsonNode dj = Json.tree(new String(z.getInputStream(z.getEntry("document.json")).readAllBytes(), StandardCharsets.UTF_8));
+                fid = dj.path("docId").asText("");
+            }
+            return Json.write(Json.obj("ok", true, "path", saved.toString(), "docId", fid));
+        } catch (Exception e) {
+            return Json.write(Json.obj("ok", false, "error", e.getMessage() == null ? "保存失败" : e.getMessage()));
+        }
     }
 
     /** 自动化测试辅助：预先指定文档的工程文件路径（避免弹出保存对话框）。 */
     public void setFilePathForTest(String docId, String path) {
         DocSession s = registry.get(docId);
         if (s != null) s.filePath = Path.of(path).toAbsolutePath();
+    }
+
+    /** 自动化测试辅助：把指定资源的字节替换为无效数据（保留元数据），用于验证导出时的损坏图片报错路径。 */
+    public String testBreakAsset(String docId, String assetId) {
+        if (GenesisApp.INSTANCE == null || !GenesisApp.INSTANCE.testMode) return "NO:testMode";
+        DocSession s = registry.get(docId);
+        if (s == null) return "NO:noSession";
+        Asset a = s.store.get(assetId);
+        if (a == null) return "NO:noAsset:" + s.store.all().stream().map(x -> x.meta.id).toList();
+        s.store.put(new Asset(a.meta, new byte[]{0, 1, 2, 3, 4, 5, 6, 7}));
+        synchronized (s.thumbCache) { s.thumbCache.remove(assetId); }
+        return "OK";
     }
 
     /** 自动化测试辅助：等待当前所有后台保存/自动保存任务完成（通过检查草稿/文件）。 */
@@ -598,6 +717,18 @@ public final class ProjectService {
         if (data == null || data.length == 0) throw new IOException("图片内容为空");
         if (data.length > ImageUtil.MAX_IMAGE_BYTES) throw new IOException("图片超过 32MB 大小限制");
         String mime = ImageUtil.sniffMime(data);
+        if ("image/bmp".equals(mime)) {
+            // BMP 浏览器/WebView 不能直接显示：导入时解码并无损转换为 PNG，使 BMP 真正可用
+            try {
+                BufferedImage bi = ImageUtil.decode(data);
+                if (bi == null) throw new IOException("BMP 解码失败");
+                ByteArrayOutputStream png = new ByteArrayOutputStream();
+                javax.imageio.ImageIO.write(bi, "png", png);
+                data = png.toByteArray();
+                mime = "image/png";
+                if (name != null && name.toLowerCase().endsWith(".bmp")) name = name.substring(0, name.length() - 4) + ".png";
+            } catch (IOException ioe) { throw ioe; } catch (Exception e) { throw new IOException("BMP 转换失败：" + e.getMessage()); }
+        }
         if (mime == null || !ImageUtil.isSupportedMime(mime)) throw new IOException("不支持的图片格式（支持 JPG / PNG / GIF / WebP / BMP）");
         String hash = ImageUtil.sha256Hex(data);
         synchronized (s.lock) {
@@ -809,10 +940,126 @@ public final class ProjectService {
         }
     }
 
-    // ---------------- 对话框选择图片 ----------------
-    public void requestImageDialog(String docId, String action, String targetId) {
+    // ============================================================
+    // 分享副本（工程瘦身）：只包含正文实际引用的图片，移除已删除/仅历史版本引用的图片并清除来源地址
+    // ============================================================
+    private static void collectRefPics(JsonNode node, java.util.Set<String> out) {
+        if (node == null) return;
+        if (node.isObject()) {
+            if (node.has("pic") && node.get("pic").isTextual()) out.add(node.get("pic").asText());
+            if (node.has("origPic") && node.get("origPic").isTextual()) out.add(node.get("origPic").asText());
+            // 文档根节点的图片位于 chapters 数组及其嵌套 kids 中，需遍历所有字段
+            for (JsonNode v : node) collectRefPics(v, out);
+        } else if (node.isArray()) {
+            for (JsonNode k : node) collectRefPics(k, out);
+        }
+    }
+
+    /** JS 调用：选择保存位置后后台生成分享副本，完成后 api.onExportDone 回调。 */
+    public void exportSlimCopy(String docId) {
+        SavePayload payload = pullSavePayload(docId);
+        if (payload == null) { GenesisApp.callApi("onExportDone", Json.write(Json.obj("ok", false, "error", "文档未找到"))); return; }
         DocSession s = registry.get(docId);
-        if (s == null) return;
+        if (s == null) { GenesisApp.callApi("onExportDone", Json.write(Json.obj("ok", false, "error", "文档未打开"))); return; }
+        File f = GenesisApp.fx(() -> {
+            FileChooser fc = new FileChooser();
+            fc.setTitle("导出分享副本（仅含正文使用的图片）");
+            File last = lastDirFile();
+            if (last != null) fc.setInitialDirectory(last);
+            String n = IoUtil.sanitizeFileName(payload.name == null || payload.name.isBlank() ? "文章" : payload.name);
+            if (n.length() > 40) n = n.substring(0, 40);
+            fc.setInitialFileName(n + "_分享版");
+            fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("起源图文工程文件 (*.geditor)", "*.geditor"));
+            return fc.showSaveDialog(GenesisApp.INSTANCE.stage);
+        });
+        if (f == null) return;
+        Path target = f.toPath();
+        if (!target.getFileName().toString().toLowerCase().endsWith(".geditor")) target = target.resolveSibling(target.getFileName() + ".geditor");
+        final Path tgt = target;
+        GenesisApp.pool.submit(() -> {
+            try {
+                String r = coreSlimCopy(s, payload, tgt);
+                GenesisApp.callApi("onExportDone", r);
+            } catch (Throwable e) {
+                Log.error("导出分享副本失败", e);
+                GenesisApp.callApi("onExportDone", Json.write(Json.obj("ok", false, "error", e.getMessage() == null ? "导出失败" : e.getMessage())));
+            }
+        });
+    }
+
+    /** 自检 / 自动化：直接生成分享副本（同步）。 */
+    public String slimCopyTo(String docId, Path target) throws Exception {
+        SavePayload payload = pullSavePayload(docId);
+        DocSession s = registry.get(docId);
+        if (payload == null || s == null) return Json.write(Json.obj("ok", false, "error", "文档未打开"));
+        return coreSlimCopy(s, payload, target);
+    }
+
+    private String coreSlimCopy(DocSession s, SavePayload payload, Path target) {
+        try {
+            ArticleDocument doc = Json.read(payload.doc, ArticleDocument.class);
+            doc.docId = s.docId;
+            synchronized (s.lock) {
+                java.util.Set<String> refs = new java.util.HashSet<>();
+                collectRefPics(Json.tree(payload.doc), refs);
+                // 沿派生链向上保留原图（裁剪/压缩后的 origPic 已在 refs 中，这里再兜底 derivedFrom 链）
+                java.util.ArrayDeque<String> queue = new java.util.ArrayDeque<>(refs);
+                while (!queue.isEmpty()) {
+                    String id = queue.poll();
+                    Asset a = s.store.get(id);
+                    if (a != null && a.meta.derivedFrom != null && refs.add(a.meta.derivedFrom)) queue.add(a.meta.derivedFrom);
+                }
+                AssetStore slim = new AssetStore();
+                long keptBytes = 0, droppedBytes = 0;
+                int kept = 0, dropped = 0;
+                for (Asset a : s.store.all()) {
+                    if (refs.contains(a.meta.id)) {
+                        AssetMeta cm = a.meta.copy();
+                        cm.sourceUrl = null;          // 分享副本不保留外部来源地址
+                        slim.put(new Asset(cm, a.data));
+                        keptBytes += a.data.length;
+                        kept++;
+                    } else {
+                        droppedBytes += a.data.length;
+                        dropped++;
+                    }
+                }
+                String htmlRel = HtmlAssembler.relativize(payload.html, slim, "assets/");
+                byte[] thumb = null;
+                try { thumb = ProjectIO.makeThumbnail(doc, slim); } catch (Exception ignored) { }
+                ProjectManifest mf = new ProjectManifest();
+                mf.createdAt = Ids.nowIso();
+                mf.sourceType = "share";
+                mf.docId = s.docId;
+                mf.title = doc.title;
+                projectIO.save(target, doc, slim, htmlRel, thumb, mf, ExportService.finalCss(payload.exportCss));
+                rememberDir(target);
+                ObjectNode res = Json.obj("ok", true, "path", target.toAbsolutePath().toString());
+                res.put("message", "已导出分享副本（保留 " + kept + " 张正文使用的图片，移除 " + dropped + " 张未使用/仅历史版本引用的图片，约减少 " + IoUtil.formatSize(droppedBytes) + "）");
+                var det = res.putArray("details");
+                det.add("分享副本不含历史版本与被删除的图片资源；原工程文件与历史版本保持不变");
+                det.add("副本大小约 " + IoUtil.formatSize(keptBytes));
+                Log.info("导出分享副本: " + target + " kept=" + kept + " dropped=" + dropped);
+                return Json.write(res);
+            }
+        } catch (Throwable e) {
+            Log.error("导出分享副本失败", e);
+            return Json.write(Json.obj("ok", false, "error", e.getMessage()));
+        }
+    }
+
+    // ---------------- 对话框选择图片（带任务票据 job；无论成功失败最终都回调 onImageEnd） ----------------
+    private void submitImageJob(String docId, String job, Runnable action) {
+        GenesisApp.pool.submit(() -> {
+            try { action.run(); }
+            catch (RuntimeException e) { Log.error("图片处理失败", e); toast("图片处理失败，请重试", true); }
+            finally { GenesisApp.callApi("onImageEnd", docId, job); }
+        });
+    }
+
+    public boolean requestImageDialog(String docId, String action, String targetId, String job) {
+        DocSession s = registry.get(docId);
+        if (s == null) return false;
         File f = GenesisApp.fx(() -> {
             FileChooser fc = new FileChooser();
             fc.setTitle("replace".equals(action) ? "选择替换的图片" : "选择图片");
@@ -821,19 +1068,21 @@ public final class ProjectService {
             imageFilters(fc);
             return fc.showOpenDialog(GenesisApp.INSTANCE.stage);
         });
-        if (f == null) return;
-        GenesisApp.pool.submit(() -> {
+        if (f == null) return false;
+        final String tgt = targetId == null ? "" : targetId;
+        submitImageJob(docId, job, () -> {
             try {
                 AssetMeta m = addAssetFromFile(s, f.toPath());
                 rememberDir(f.toPath());
-                GenesisApp.callApi("onImageChosen", action == null || action.isBlank() ? "replace" : action, Json.write(m));
+                GenesisApp.callApi("onImageChosen", docId, action == null || action.isBlank() ? "replace" : action, Json.write(m), tgt, job);
             } catch (Exception e) { toast("无法使用该图片：" + e.getMessage(), true); }
         });
+        return true;
     }
 
-    public void requestInsertImagesDialog(String docId, String targetId) {
+    public boolean requestInsertImagesDialog(String docId, String targetId, String job) {
         DocSession s = registry.get(docId);
-        if (s == null) return;
+        if (s == null) return false;
         List<File> files = GenesisApp.fx(() -> {
             FileChooser fc = new FileChooser();
             fc.setTitle("选择要插入的图片（可多选）");
@@ -842,8 +1091,9 @@ public final class ProjectService {
             imageFilters(fc);
             return fc.showOpenMultipleDialog(GenesisApp.INSTANCE.stage);
         });
-        if (files == null || files.isEmpty()) return;
-        GenesisApp.pool.submit(() -> {
+        if (files == null || files.isEmpty()) return false;
+        final String tgt = targetId == null ? "" : targetId;
+        submitImageJob(docId, job, () -> {
             ArrayNode arr = Json.arr();
             List<String> errs = new ArrayList<>();
             for (File f : files) {
@@ -852,15 +1102,16 @@ public final class ProjectService {
             }
             if (arr.size() > 0) {
                 rememberDir(files.get(0).toPath());
-                GenesisApp.callApi("onImagesChosen", "addPic", Json.write(arr));
+                GenesisApp.callApi("onImagesChosen", docId, "addPic", Json.write(arr), tgt, job);
             }
             if (!errs.isEmpty()) toast("部分图片无法使用：" + String.join("；", errs), true, 5200);
         });
+        return true;
     }
 
-    public void relinkImageDialog(String docId, String nodeId) {
+    public boolean relinkImageDialog(String docId, String nodeId, String job) {
         DocSession s = registry.get(docId);
-        if (s == null) return;
+        if (s == null) return false;
         File f = GenesisApp.fx(() -> {
             FileChooser fc = new FileChooser();
             fc.setTitle("重新关联本地图片");
@@ -869,27 +1120,31 @@ public final class ProjectService {
             imageFilters(fc);
             return fc.showOpenDialog(GenesisApp.INSTANCE.stage);
         });
-        if (f == null) return;
-        GenesisApp.pool.submit(() -> {
+        if (f == null) return false;
+        final String nid = nodeId == null ? "" : nodeId;
+        submitImageJob(docId, job, () -> {
             try {
                 AssetMeta m = addAssetFromFile(s, f.toPath());
                 rememberDir(f.toPath());
-                GenesisApp.callApi("onImageChosen", "relink:" + nodeId, Json.write(m));
+                GenesisApp.callApi("onImageChosen", docId, "relink:" + nid, Json.write(m), nid, job);
             } catch (Exception e) { toast("无法使用该图片：" + e.getMessage(), true); }
         });
+        return true;
     }
 
-    public void pasteImageRequest(String docId, String action, String targetId) {
+    public boolean pasteImageRequest(String docId, String action, String targetId, String job) {
         DocSession s = registry.get(docId);
-        if (s == null) return;
-        GenesisApp.pool.submit(() -> {
+        if (s == null) return false;
+        final String tgt = targetId == null ? "" : targetId;
+        submitImageJob(docId, job, () -> {
             try {
                 byte[] png = GenesisApp.clipboard.clipboardImagePng();
                 if (png == null) { toast("剪贴板中没有图片", true); return; }
                 AssetMeta m = addAssetFromBytes(s, png, "剪贴板图片.png", "clipboard", null);
-                GenesisApp.callApi("onImageChosen", action == null || action.isBlank() ? "paste" : action, Json.write(m));
+                GenesisApp.callApi("onImageChosen", docId, action == null || action.isBlank() ? "paste" : action, Json.write(m), tgt, job);
             } catch (Exception e) { toast("粘贴图片失败：" + e.getMessage(), true); }
         });
+        return true;
     }
 
     private static void imageFilters(FileChooser fc) {
@@ -901,36 +1156,38 @@ public final class ProjectService {
     // ---------------- 网络图片下载并本地化 ----------------
     private static final int MAX_REMOTE_BYTES = 32 * 1024 * 1024;
 
-    public void downloadRemoteImages(String docId, String listJson) {
+    public boolean downloadRemoteImages(String docId, String listJson, String job) {
         DocSession s = registry.get(docId);
-        if (s == null) return;
+        if (s == null) return false;
         JsonNode arr = Json.treeOrNull(listJson);
-        if (arr == null || !arr.isArray()) return;
+        if (arr == null || !arr.isArray()) return false;
         List<String[]> items = new ArrayList<>();
         for (JsonNode n : arr) items.add(new String[]{n.path("nodeId").asText(""), n.path("src").asText("")});
         GenesisApp.callApi("onRemoteStart", docId, items.size());
-        GenesisApp.pool.submit(() -> {
+        submitImageJob(docId, job, () -> {
             AtomicInteger ok = new AtomicInteger(), fail = new AtomicInteger();
             for (String[] it : items) {
                 if (registry.get(docId) != s) break;
-                String nodeId = it[0], src = it[1].trim();
+                String nodeId = it[0], rawSrc = it[1], src = rawSrc.trim();
                 ObjectNode payload = Json.obj();
+                boolean success = false;
                 try {
                     byte[] data = httpGetImage(src);
                     String name = nameFromUrl(src);
                     AssetMeta m = addAssetFromBytes(s, data, name, "remote", src);
                     payload.put("ok", true);
                     payload.set("meta", Json.tree(Json.write(m)));
-                    ok.incrementAndGet();
+                    success = true;
                 } catch (Throwable e) {
                     payload.put("ok", false);
                     payload.put("error", e.getMessage() == null ? "下载失败" : e.getMessage());
-                    fail.incrementAndGet();
                 }
-                GenesisApp.callApi("onRemoteImage", docId, nodeId, Json.write(payload));
+                if (success) ok.incrementAndGet(); else fail.incrementAndGet();
+                GenesisApp.callApi("onRemoteImage", docId, nodeId, Json.write(payload), job, rawSrc);
             }
             GenesisApp.callApi("onRemoteDone", docId, ok.get(), fail.get());
         });
+        return true;
     }
 
     private static String nameFromUrl(String src) {
