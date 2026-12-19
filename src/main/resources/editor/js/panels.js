@@ -242,6 +242,7 @@
       add('自动保存草稿间隔…', 'history', '', () => G.App.openSettingsDialog());
       add('默认预览宽度…', 'phone', '', () => G.App.openSettingsDialog());
       sep();
+      add('检查更新…', 'refresh', '', () => G.App.checkUpdate(true));
       add('打开数据目录', 'folderOpen', '', () => { const s = G.Bridge.getSettings() || {}; if (s.dataDir) G.Bridge.openFolder(s.dataDir); });
       add('关于起源图文编辑器', 'info', '', () => G.App.showAbout());
     }

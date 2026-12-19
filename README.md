@@ -1,4 +1,4 @@
-# 起源图文编辑器（Genesis Editor）v1.0.0
+# 起源图文编辑器（Genesis Editor）v1.0.1
 
 面向微信公众号图文的 Windows 桌面可视化排版工具：**Java 21 + JavaFX WebView + 本地 HTML/CSS/JS 编辑内核**，全部在本机运行，不联网、不上传、不依赖浏览器或外部服务。
 
@@ -8,18 +8,20 @@
 
 ## 一、直接使用（无需安装 Java）
 
-**从 GitHub Releases 下载（推荐）**：打开 [Releases · v1.0.0](https://github.com/lsjkkll/qiyuan-editor/releases/tag/v1.0.0)
+**从 GitHub Releases 下载（推荐）**：打开 [Releases · v1.0.1](https://github.com/lsjkkll/qiyuan-editor/releases/tag/v1.0.1)（历史版本：[v1.0.0](https://github.com/lsjkkll/qiyuan-editor/releases/tag/v1.0.0)）
 
 | 交付物 | 下载链接 | 说明 |
 | --- | --- | --- |
-| **Windows 安装包** | [GenesisEditor-Setup-1.0.0.exe](https://github.com/lsjkkll/qiyuan-editor/releases/download/v1.0.0/GenesisEditor-Setup-1.0.0.exe)（约 90 MB） | 向导式安装：可选安装目录、创建开始菜单与桌面快捷方式、关联 `.geditor` 工程文件 |
-| **便携版（免安装）** | [GenesisEditor-Portable-1.0.0-win-x64.zip](https://github.com/lsjkkll/qiyuan-editor/releases/download/v1.0.0/GenesisEditor-Portable-1.0.0-win-x64.zip)（约 88 MB） | 解压后运行 `GenesisEditor-Portable\GenesisEditor.exe`；已内置精简 Java 运行时，可整体拷贝到 U 盘或其它电脑 |
+| **Windows 安装包** | [GenesisEditor-Setup-1.0.1.exe](https://github.com/lsjkkll/qiyuan-editor/releases/download/v1.0.1/GenesisEditor-Setup-1.0.1.exe)（约 90 MB） | 向导式安装：可选安装目录、创建开始菜单与桌面快捷方式、关联 `.geditor` 工程文件 |
+| **便携版（免安装）** | [GenesisEditor-Portable-1.0.1-win-x64.zip](https://github.com/lsjkkll/qiyuan-editor/releases/download/v1.0.1/GenesisEditor-Portable-1.0.1-win-x64.zip)（约 88 MB） | 解压后运行 `GenesisEditor-Portable\GenesisEditor.exe`；已内置精简 Java 运行时，可整体拷贝到 U 盘或其它电脑 |
 
-> 本地执行 `scripts\package.ps1` 会在项目目录生成同样的文件（`GenesisEditor-Portable\GenesisEditor.exe`、`dist\GenesisEditor-Portable-1.0.0-win-x64.zip`、`GenesisEditor-Setup-1.0.0.exe`）；这些较大的二进制产物不纳入 Git 仓库，正式下载请使用上面的 Releases 链接。
+> **从 v1.0.0 升级**：直接下载安装 v1.0.1 即可（安装包支持覆盖升级；便携版解压覆盖旧目录）。工程文件、设置、素材库、模板与历史版本都会保留。v1.0.0 本身没有更新检查模块，需要手动下载一次；从 v1.0.1 起应用启动时会自动检查新版本并弹窗提示（可在设置中关闭）。
+>
+> 本地执行 `scripts\package.ps1` 会在项目目录生成同样的文件（`GenesisEditor-Portable\GenesisEditor.exe`、`dist\GenesisEditor-Portable-1.0.1-win-x64.zip`、`GenesisEditor-Setup-1.0.1.exe`）；这些较大的二进制产物不纳入 Git 仓库，正式下载请使用上面的 Releases 链接。
 
 SHA-256 校验值（与 Releases 页面一致）：
-- `GenesisEditor-Setup-1.0.0.exe`：`e451fa5b16531e943aa74a849d4d7ae6282c2295c3deff4eff522b4b252dfefb`
-- `GenesisEditor-Portable-1.0.0-win-x64.zip`：`b1ead71046280a856a1e7f040513e43abd2f8aa726edc6aa75fc445305197b68`
+- `GenesisEditor-Setup-1.0.1.exe`：`111f9967050bde3c2b4f886b6c3922129698214189149c6f0e211059cb67e767`
+- `GenesisEditor-Portable-1.0.1-win-x64.zip`：`a1f872b2bbdcbbbe412af062bbab020b5de72b73bef96ac1137e90032fc4332b`
 
 系统要求：Windows 10 / 11 x64。首次启动会在 `%APPDATA%\GenesisEditor` 建立数据目录（设置、草稿、历史版本、素材库、模板、日志）。
 
@@ -47,7 +49,7 @@ SHA-256 校验值（与 Releases 页面一致）：
 - **撤销/重做**：每文档独立，≥100 步（含文字、局部样式、表格、图片、章节、批量修复、AI 采纳等），连续输入 1.1 秒内合并为一步。
 - **导出**：单文件 HTML（Base64 内嵌、无脚本）、HTML + 素材文件夹、微信公众号粘贴版（正文 + 按序编号图片文件夹 + 清单 + zip）、可编辑工程文件、高清长图 PNG / JPG、PDF（A4 分页）。
 - **复制到公众号**：把带内联样式的富文本（`CF_HTML`）与纯文本写入 Windows 剪贴板，在公众号编辑器正文区 `Ctrl+V` 即可；如平台过滤图片，使用「公众号粘贴版」按编号手动补图。
-- **Windows 便携 EXE 与安装包**：`GenesisEditor-Portable\GenesisEditor.exe`、`GenesisEditor-Setup-1.0.0.exe`。
+- **Windows 便携 EXE 与安装包**：`GenesisEditor-Portable\GenesisEditor.exe`、`GenesisEditor-Setup-1.0.1.exe`。
 
 ### 第二阶段（P1）——已全部完成并实测
 - **局部内联文字样式**：拖选段落中任意文字，仅对选中范围加粗/斜体/下划线/删除线/颜色/高亮/字号/字体/字间距/超链接；数据模型为规范化 runs 模型，序列化后仍为内联 `<span style>`/`<a>`。
@@ -67,6 +69,7 @@ SHA-256 校验值（与 Releases 页面一致）：
 - **版本对比 / 历史版本**：见 P1。
 - **长图与 PDF 导出**：PNG / JPG 整篇长图（宽度 750/1080/390，清晰度 1×/2×/3×，可选 JPG 质量），PDF A4 分页（含清晰度选项）。
 - **界面与体验**：全部中文界面；统一矢量图标（无 Emoji 图标）与统一的自定义下拉框/数字输入/取色器外观；品牌蓝 `#185BD4` 等原型配色；侧栏可折叠；所有对话框可键盘 `Esc` 关闭；完整快捷键；状态栏显示草稿自动保存时间。
+- **检查更新（v1.0.1 起）**：启动约 3.5 秒后自动向 GitHub Releases 查询最新版本（只访问 `api.github.com` 获取版本信息，不上传任何本地数据；可在设置中关闭）；发现新版本时弹窗显示版本对比与更新说明，提供「下载更新」（在浏览器中打开安装包下载链接）、「打开 Release 页面」「稍后提醒」「忽略此版本」；也可在「设置 → 检查更新…」手动检查。
 
 ---
 
@@ -75,7 +78,7 @@ SHA-256 校验值（与 Releases 页面一致）：
 ```
 GenesisEditor/
 ├─ GenesisEditor-Portable/          # 便携版（含运行时，双击 GenesisEditor.exe 运行）
-├─ GenesisEditor-Setup-1.0.0.exe    # Windows 安装包
+├─ GenesisEditor-Setup-1.0.1.exe    # Windows 安装包
 ├─ dist/                            # 便携版 zip 压缩包
 ├─ scripts/
 │   ├─ build.ps1                    # 编译 + 单元测试 + 打包 jar 与依赖库
@@ -97,7 +100,8 @@ GenesisEditor/
 │   └─ js/  icons util bridge runs model render edit cmd images tables chapters
 │           layouts inspector panels findreplace exportui check diff versions
 │           templates source ai app  (+ preview.js / export.js)
-├─ src/test/java/.../ImportServiceTest.java   # 9 个单元测试（真实样本）
+├─ src/test/java/.../ImportServiceTest.java   # 9 个单元测试（真实样本导入/工程读写）
+├─ src/test/java/.../UpdateServiceTest.java    # 3 个单元测试（版本比较 / Release 解析 / 限流回退）
 ├─ packaging/                       # 图标（ico/png）、文件关联描述
 ├─ .toolchain/                      # 本地 Maven / WiX 工具（可删除；仅重新构建时使用）
 ├─ docs/                            # 用户手册、开发文档、测试报告、已知限制、第三方许可、测试证据
@@ -113,7 +117,7 @@ GenesisEditor/
 环境：JDK 21（脚本自动定位 `JAVA_HOME` 或 `C:\Program Files\Microsoft\jdk-21.0.3.9-hotspot` 等常见目录）、Maven 3.9（优先使用 `.toolchain\apache-maven-3.9.16`）。
 
 ```powershell
-# 1) 编译 + 单元测试 + 可执行 jar（target\GenesisEditor-1.0.0.jar + target\lib）
+# 1) 编译 + 单元测试 + 可执行 jar（target\GenesisEditor-1.0.1.jar + target\lib）
 powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 
 # 2) 开发模式运行
@@ -133,7 +137,7 @@ GenesisEditor-Portable\GenesisEditor.exe --selftest D:\out\p0      # 环境变�
 
 ## 五、安全与隐私
 
-- 完全本地运行：**无遥测、无自动联网、无上传**；仅当用户对网络图片明确点击「下载并本地化」时才通过 `HttpURLConnection` 下载该图片（仅 http/https、限制重定向/超时/32MB）。
+- 完全本地运行：**无遥测、无上传**。仅有的联网场景：① 用户对网络图片明确点击「下载并本地化」时通过 `HttpURLConnection` 下载该图片（仅 http/https、限制重定向/超时/32MB）；② 启动时（或手动「检查更新」）向 GitHub 公共接口 `api.github.com` 查询最新版本号与更新说明，不发送任何本地数据，可在「设置」中关闭自动检查。
 - 导入的 HTML 视为不可信数据：Jsoup 解析 + 标签/属性/样式白名单；脚本、事件属性、`javascript:` 链接、iframe/form 等一律丢弃并计入导入报告；页面 CSP `default-src 'none'`，仅允许 `genesis:` 脚本与本地/内嵌图片，`connect-src 'none'`。
 - 编辑区渲染只通过 DOM API + `textContent` 构建，文章内容不会以内联 HTML 注入执行；不透明源（`genesis://`）+ 跨文档 `postMessage` 隔离双栏预览。
 - Java 侧只暴露有限桥接方法（文件选择、导入导出、资源读写等），页面无法直接访问任意文件系统路径或启动外部程序；ZIP 路径规范化防目录穿越；原始文件只读；保存/自动保存均为原子替换。

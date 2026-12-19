@@ -36,7 +36,7 @@ $jdk = Find-Jdk21
 $jpackage = Join-Path $jdk "bin\jpackage.exe"
 Write-Host "使用 JDK：$jdk"
 
-$Version = "1.0.0"
+$Version = "1.0.1"
 $Modules = "java.base,java.datatransfer,java.desktop,java.logging,java.xml,java.prefs,java.net.http,java.scripting,java.naming,jdk.jsobject,jdk.unsupported,jdk.zipfs,jdk.charsets,jdk.xml.dom,jdk.crypto.ec,jdk.localedata,jdk.security.auth"
 
 # 1) 准备 jpackage 输入目录：主 jar + lib/（仅保留 Windows 版 JavaFX 与运行所需依赖）

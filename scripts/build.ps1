@@ -45,4 +45,4 @@ $code = $LASTEXITCODE
 $ErrorActionPreference = "Stop"
 if ($code -ne 0) { throw "Maven 构建失败（退出码 $code）" }
 Write-Host ""
-Write-Host "构建完成：target\GenesisEditor-1.0.0.jar ；依赖库：target\lib"
+Write-Host "构建完成：target\GenesisEditor-1.0.1.jar ；依赖库：target\lib"

@@ -51,6 +51,23 @@ public final class EditorBridge {
     public void registerDoc(String docId, String title) { projects.registerDoc(docId, title); }
     public void closeWindow() { GenesisApp.INSTANCE.confirmExit(); }
     public void confirmExit() { GenesisApp.INSTANCE.confirmExit(); }
+    /** 是否处于自检/自动化测试模式（页面据此跳过启动时的自动检查更新，避免测试依赖网络与弹窗）。 */
+    public boolean isTestMode() { return GenesisApp.INSTANCE != null && GenesisApp.INSTANCE.testMode; }
+    /** 检查更新（异步，完成后回调 api.onUpdateInfo）。 */
+    public void checkUpdate(boolean manual) { if (GenesisApp.updates != null) GenesisApp.updates.check(manual); }
+    /** 在系统默认浏览器中打开链接（仅允许 https 的 GitHub 域名）。 */
+    public void openUrl(String url) {
+        try {
+            if (url == null || url.isBlank()) return;
+            java.net.URI uri = java.net.URI.create(url.trim());
+            String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase();
+            String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase();
+            boolean okHost = host.equals("github.com") || host.endsWith(".github.com") || host.equals("githubusercontent.com") || host.endsWith(".githubusercontent.com");
+            if (!"https".equals(scheme) || !okHost) { Log.warn("已阻止打开非 GitHub 链接: " + url); return; }
+            if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) Desktop.getDesktop().browse(uri);
+            else Log.warn("当前系统不支持打开浏览器");
+        } catch (Exception e) { Log.warn("打开链接失败: " + e.getMessage()); }
+    }
     public void toggleFullscreen() {
         GenesisApp.fxRun(() -> {
             var st = GenesisApp.INSTANCE.stage;

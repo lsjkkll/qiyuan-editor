@@ -109,7 +109,10 @@
     openFolder(path) { call('openFolder', [path]); },
     getSettings() { return jcall('getSettings', []) || {}; },
     setSettings(json) { return jcall('setSettings', [json || '{}']); },
-    getAppInfo() { return jcall('getAppInfo', []) || { version: '1.0.0' }; },
+    getAppInfo() { return jcall('getAppInfo', []) || { version: '1.0.1' }; },
+    checkUpdate(manual) { call('checkUpdate', [!!manual]); },
+    isTestMode() { const r = call('isTestMode'); return r === true || r === 'true'; },
+    openUrl(url) { call('openUrl', [String(url || '')]); },
     getRecents() { return jcall('getRecents', []) || []; },
     removeRecent(path) { return jcall('removeRecent', [path]); }
   };

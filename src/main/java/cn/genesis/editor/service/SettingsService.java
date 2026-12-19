@@ -26,6 +26,7 @@ public final class SettingsService {
         settings.put("defaultWidth", 390);
         settings.put("autosaveDelay", 1000);
         settings.put("exportQuality", 0.92);
+        settings.put("autoCheckUpdate", true);
         settings.put("author", "华东交通大学 Genesis 起源智能车队");
         load();
         loadRecents();

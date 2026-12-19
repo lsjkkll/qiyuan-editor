@@ -6,7 +6,7 @@
 
   <groupId>cn.genesis</groupId>
   <artifactId>genesis-editor</artifactId>
-  <version>1.0.0</version>
+  <version>1.0.1</version>
   <packaging>jar</packaging>
   <name>Genesis Editor</name>
   <description>起源图文编辑器 —— 面向微信公众号图文的 Windows 桌面可视化编辑器</description>

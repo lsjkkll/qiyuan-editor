@@ -6,7 +6,7 @@
     docs: [], activeId: null, activeChapter: 0,
     splitOn: false, fullPreview: false, sourceOn: false,
     leftCollapsed: false, rightCollapsed: false,
-    settings: {}, appInfo: { version: '1.0.0' }, lastMenu: '',
+    settings: {}, appInfo: { version: '1.0.1' }, lastMenu: '',
     pvReady: false, pvScrollGuard: null, _scrollRaf: 0, _pvTimer: null
   };
   const $ = G.$;
@@ -587,6 +587,62 @@
     return m;
   };
 
+  // ============================================================
+  // 检查更新（GitHub Releases）：启动时自动检查一次（可关闭），也可在设置菜单手动检查
+  // ============================================================
+  App.checkUpdate = function (manual) {
+    if (manual) U.toast('正在检查更新…', false, 2500);
+    G.Bridge.checkUpdate(!!manual);
+  };
+  function pickUpdateAsset(info) {
+    const assets = info.assets || [];
+    const ver = String(info.latestVersion || '');
+    let a = assets.find(x => x.name === 'GenesisEditor-Setup-' + ver + '.exe');
+    if (!a) a = assets.find(x => /^GenesisEditor-Setup-.*\.exe$/i.test(x.name));
+    if (!a) a = assets.find(x => /^GenesisEditor-Portable-.*\.zip$/i.test(x.name));
+    return a || null;
+  }
+  App.onUpdateInfo = function (info) {
+    if (!info) return;
+    const cur = info.currentVersion || (App.appInfo && App.appInfo.version) || '';
+    if (info.error) {
+      if (info.manual) U.modal({
+        title: '检查更新失败',
+        html: '<p>无法获取最新版本信息：' + G.esc(info.error) + '</p><p class="tip">请检查网络连接后重试；也可以直接访问 Releases 页面查看最新版本。</p>',
+        buttons: [{ label: '关闭', cls: 'outline' }, { label: '打开 Releases 页面', cls: 'primary', onClick: () => G.Bridge.openUrl('https://github.com/lsjkkll/qiyuan-editor/releases') }]
+      });
+      return;
+    }
+    if (!info.hasUpdate) {
+      if (info.manual) U.toast('当前已是最新版本 v' + cur, false, 2800);
+      return;
+    }
+    if (!info.manual && App.settings && App.settings.ignoredUpdateVersion === info.latestVersion) return;
+    App.showUpdateDialog(info);
+  };
+  App.showUpdateDialog = function (info) {
+    const asset = pickUpdateAsset(info);
+    const dlUrl = asset ? asset.url : info.htmlUrl;
+    const cur = info.currentVersion || (App.appInfo && App.appInfo.version) || '';
+    const notes = String(info.notes || '').trim();
+    const html = '<div class="upd-head"><div class="upd-ico">' + G.icon('download', 26) + '</div><div><b>发现新版本 v' + G.esc(info.latestVersion || '') + '</b><span>当前版本 v' + G.esc(cur) + ' → 最新版本 v' + G.esc(info.latestVersion || '') + (info.publishedAt ? ' · ' + G.esc(String(info.publishedAt).slice(0, 10)) : '') + '</span></div></div>' +
+      (notes ? '<div class="upd-notes">' + G.esc(notes) + '</div>' : '') +
+      '<p class="tip">' + (asset ? '将打开浏览器下载 ' + G.esc(asset.name) + (asset.size ? '（' + G.formatSize(asset.size) + '）' : '') + '。安装新版本不会删除你的工程文件与本机数据（设置、素材库、模板、历史版本均保留）。' : '将打开 GitHub Releases 页面选择对应附件下载。') + '</p>';
+    U.modal({
+      title: '软件更新', wide: true, className: 'update-modal', html,
+      buttons: [
+        { label: '稍后提醒', cls: 'outline' },
+        { label: '忽略此版本', cls: 'outline', onClick: () => {
+            App.settings.ignoredUpdateVersion = info.latestVersion || '';
+            G.Bridge.setSettings(JSON.stringify({ ignoredUpdateVersion: App.settings.ignoredUpdateVersion }));
+            U.toast('已忽略 v' + (info.latestVersion || '') + '，可在「设置 → 检查更新…」中再次检查');
+          } },
+        { label: '打开 Release 页面', cls: 'outline', onClick: () => { G.Bridge.openUrl(info.htmlUrl || 'https://github.com/lsjkkll/qiyuan-editor/releases'); } },
+        { label: '下载更新', cls: 'primary', onClick: () => { G.Bridge.openUrl(dlUrl); U.toast('已在浏览器中打开下载链接，下载完成后运行安装包或解压新版便携版即可', false, 4200); } }
+      ]
+    });
+  };
+
   App.showHelp = function () {
     U.modal({
       title: '使用说明', wide: true,
@@ -619,12 +675,14 @@
       html: '<div class="row"><label>默认预览宽度</label><select id="setWidth">' + widths.map(w => '<option value="' + w + '"' + (+s.defaultWidth === w ? ' selected' : '') + '>' + w + ' px</option>').join('') + '</select></div>' +
         '<div class="row"><label>自动保存草稿（停止输入后）</label><input id="setAutosave" type="number" min="300" max="10000" step="100" value="' + (s.autosaveDelay || 1000) + '" class="num-s"><span class="unit">毫秒</span></div>' +
         '<div class="row"><label>导出图片默认质量</label><select id="setQuality"><option value="0.85"' + (+s.exportQuality === 0.85 ? ' selected' : '') + '>85%（推荐）</option><option value="0.92"' + (+s.exportQuality === 0.92 ? ' selected' : '') + '>92%</option><option value="1"' + (+s.exportQuality >= 0.999 ? ' selected' : '') + '>原图（不压缩）</option></select></div>' +
-        '<p class="tip">设置保存在本机用户数据目录，下一次启动继续生效。</p>',
+        '<div class="row"><label>软件更新</label><label class="chk"><input type="checkbox" id="setAutoUpdate"' + (s.autoCheckUpdate !== false ? ' checked' : '') + '> 启动时自动检查 GitHub 更新</label></div>' +
+        '<p class="tip">设置保存在本机用户数据目录，下一次启动继续生效。自动检查更新只会访问 GitHub 公共接口获取最新版本号，不会上传任何本地数据；也可以在「设置 → 检查更新…」中手动检查。</p>',
       buttons: [{ label: '取消', cls: 'outline' }, { label: '保存设置', cls: 'primary', onClick: (api) => {
           const next = Object.assign({}, App.settings, {
             defaultWidth: +api.body.querySelector('#setWidth').value,
             autosaveDelay: Math.max(300, +api.body.querySelector('#setAutosave').value || 1000),
-            exportQuality: +api.body.querySelector('#setQuality').value
+            exportQuality: +api.body.querySelector('#setQuality').value,
+            autoCheckUpdate: api.body.querySelector('#setAutoUpdate').checked
           });
           App.settings = next;
           G.Bridge.setSettings(JSON.stringify(next));
@@ -822,6 +880,7 @@
       onTemplatesChanged() { },
       onSettings(json) { try { App.settings = Object.assign({}, App.settings, JSON.parse(json)); } catch (e) { } },
       onRecents() { },
+      onUpdateInfo(json) { try { const p = typeof json === 'string' ? JSON.parse(json) : json; App.onUpdateInfo(p); } catch (e) { console.error(e); } },
       requestClose() { requestCloseFlow(); },
       onRemoteStart(docId, count) { U.toast('正在下载 ' + count + ' 张网络图片…', false, 2500); },
       importHtmlResult(ok, payload) { /* 预留 */ },
@@ -907,7 +966,7 @@
     set('findNext', G.icon('down', 15));
     set('findClose', G.icon('x', 15));
     set('rootBtn', G.icon('arrowLeft', 14) + ' 返回文稿设置');
-    const ver = $('verTag'); if (ver && App.appInfo) ver.textContent = 'v' + (App.appInfo.version || '1.0.0');
+    const ver = $('verTag'); if (ver && App.appInfo) ver.textContent = 'v' + (App.appInfo.version || '1.0.1');
     const fb = $('fbW'); if (fb && active()) fb.textContent = (active().state.paperWidth || 390) + ' px';
   }
   App.initChrome = initChrome;
@@ -928,6 +987,14 @@
     App.showWelcome();
     G.Bridge.ready();
     U.toast('欢迎使用起源图文编辑器', false, 1800);
+    // 启动后自动检查一次更新（设置中可关闭；自检模式不联网）
+    setTimeout(() => {
+      try {
+        if (App.settings && App.settings.autoCheckUpdate === false) return;
+        if (G.Bridge.isTestMode && G.Bridge.isTestMode()) return;
+        App.checkUpdate(false);
+      } catch (e) { }
+    }, 3500);
   };
 
   G.App = App;

@@ -12,6 +12,7 @@ import cn.genesis.editor.service.SessionRegistry;
 import cn.genesis.editor.service.SettingsService;
 import cn.genesis.editor.service.TableFileService;
 import cn.genesis.editor.service.TemplateService;
+import cn.genesis.editor.service.UpdateService;
 import cn.genesis.editor.util.ImageUtil;
 import cn.genesis.editor.util.Json;
 import cn.genesis.editor.util.Log;
@@ -46,7 +47,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * 起源图文编辑器 JavaFX 宿主：窗口 + 单个 WebView（界面与编辑内核）+ 受限桥接 + genesis:// 资源协议。
  */
 public class GenesisApp extends Application {
-    public static final String VERSION = "1.0.0";
+    public static final String VERSION = "1.0.1";
     public static GenesisApp INSTANCE;
     public static AppPaths paths;
     public static SettingsService settings;
@@ -58,6 +59,7 @@ public class GenesisApp extends Application {
     public static TableFileService tables;
     public static ProjectService projects;
     public static ExportService exports;
+    public static UpdateService updates;
     public static EditorBridge bridge;
 
     /** 后台任务线程池（打开/保存/下载等 IO），以及导出渲染专用串行线程池。 */
@@ -109,6 +111,7 @@ public class GenesisApp extends Application {
         tables = new TableFileService();
         projects = new ProjectService(this);
         exports = new ExportService(this);
+        updates = new UpdateService(this);
         bridge = new EditorBridge(this);
 
         if (URL_FACTORY_SET.compareAndSet(false, true)) {

@@ -1288,7 +1288,7 @@ public final class AcceptanceRunner {
         app.js("G.App.showAbout()");
         Thread.sleep(350);
         shot("ui-09-about");
-        check("关于对话框", "1".equals(app.js("(function(){var m=document.querySelector('#modalRoot .modal-body');return m&&m.textContent.indexOf('版本 1.0.0')>=0?'1':'0';})()")));
+        check("关于对话框", "1".equals(app.js("(function(){var m=document.querySelector('#modalRoot .modal-body');return m&&m.textContent.indexOf('版本 '+G.App.appInfo.version)>=0?'1':'0';})()")));
         closeAllModals();
         // 图片栏
         app.js("G.Panels.showLeftTab('gallery')");
@@ -1477,6 +1477,91 @@ public final class AcceptanceRunner {
         forceCloseActive();
     }
 
+    // ============================================================
+    // 检查更新（v1.0.1 新增）：版本号、更新弹窗、忽略版本、手动检查反馈、自动检查开关
+    // ============================================================
+    private void stageUpdate() throws Exception {
+        JsonNode v = evalTree("({appVer:G.App.appInfo.version,tag:document.getElementById('verTag').textContent,auto:!G.Bridge.getSettings().autoCheckUpdate===false,autoVal:G.Bridge.getSettings().autoCheckUpdate,testMode:G.Bridge.isTestMode()})");
+        check("版本号已更新为 1.0.1（界面版本标签同步）", v != null && "1.0.1".equals(v.path("appVer").asText()) && "v1.0.1".equals(v.path("tag").asText()), String.valueOf(v));
+        check("默认开启「启动时自动检查更新」；自检模式下不触发自动联网检查", v != null && v.path("autoVal").asBoolean() && v.path("testMode").asBoolean(), String.valueOf(v));
+        // 设置菜单包含「检查更新…」
+        app.js("document.querySelector('#menubar [data-menu=\"settings\"]').click()");
+        Thread.sleep(350);
+        String menuText = app.js("(function(){return Array.from(document.querySelectorAll('#menuRoot .menu-row')).map(function(b){return b.textContent;}).join('|');})()");
+        check("设置菜单包含「检查更新…」入口", menuText != null && menuText.contains("检查更新"), menuText);
+        app.js("G.util.closeMenus()");
+        Thread.sleep(150);
+        // 模拟检测到新版本 → 更新弹窗
+        String payload = Json.write(Json.obj(
+                "currentVersion", "1.0.1", "hasUpdate", true, "manual", false, "latestVersion", "1.2.0",
+                "htmlUrl", "https://github.com/lsjkkll/qiyuan-editor/releases/tag/v1.2.0",
+                "publishedAt", "2026-12-20T08:00:00Z",
+                "name", "起源图文编辑器 v1.2.0",
+                "notes", "## 更新内容\n- 修复若干已知问题\n- 新增示例功能",
+                "assets", Json.arr()
+        ).set("assets", Json.arr()));
+        ObjectNode pl = (ObjectNode) Json.tree(payload);
+        pl.withArray("assets").add(Json.obj("name", "GenesisEditor-Setup-1.2.0.exe", "url", "https://github.com/lsjkkll/qiyuan-editor/releases/download/v1.2.0/GenesisEditor-Setup-1.2.0.exe", "size", 95000000));
+        pl.withArray("assets").add(Json.obj("name", "GenesisEditor-Portable-1.2.0-win-x64.zip", "url", "https://github.com/lsjkkll/qiyuan-editor/releases/download/v1.2.0/GenesisEditor-Portable-1.2.0-win-x64.zip", "size", 93000000));
+        String payloadJson = Json.write(pl);
+        app.js("window.__genesisAPI.onUpdateInfo(" + GenesisApp.jsStr(payloadJson) + ")");
+        Thread.sleep(500);
+        JsonNode dlg = evalTree("(function(){var m=document.querySelector('#modalRoot .update-modal');if(!m)return {open:false};return {open:true,head:m.querySelector('.upd-head').textContent,notes:m.querySelector('.upd-notes').textContent,tip:m.textContent,buttons:Array.from(m.querySelectorAll('.modal-foot .btn')).map(function(b){return b.textContent;})};})()");
+        boolean dlgOk = dlg != null && dlg.path("open").asBoolean() && dlg.path("head").asText().contains("发现新版本 v1.2.0") && dlg.path("head").asText().contains("当前版本 v1.0.1") && dlg.path("notes").asText().contains("修复若干已知问题") && dlg.path("tip").asText().contains("GenesisEditor-Setup-1.2.0.exe") && dlg.path("buttons").toString().contains("下载更新") && dlg.path("buttons").toString().contains("稍后提醒") && dlg.path("buttons").toString().contains("忽略此版本");
+        check("发现新版本时弹出更新对话框（版本对比 / 更新说明 / 安装包下载提示）", dlgOk, dlg == null ? "null" : dlg.toString());
+        shot("update-01-dialog");
+        clickModalButton("稍后提醒");
+        Thread.sleep(350);
+        check("「稍后提醒」关闭更新弹窗且不写入忽略记录", "1".equals(app.js("(function(){return (!document.querySelector('#modalRoot .update-modal')&&!G.Bridge.getSettings().ignoredUpdateVersion)?'1':'0';})()")));
+        // 忽略此版本
+        app.js("window.__genesisAPI.onUpdateInfo(" + GenesisApp.jsStr(payloadJson) + ")");
+        Thread.sleep(450);
+        clickModalButton("忽略此版本");
+        Thread.sleep(450);
+        check("「忽略此版本」记录到设置中", "1".equals(app.js("(function(){return G.Bridge.getSettings().ignoredUpdateVersion==='1.2.0'?'1':'0';})()")));
+        app.js("window.__genesisAPI.onUpdateInfo(" + GenesisApp.jsStr(payloadJson) + ")");
+        Thread.sleep(450);
+        check("已忽略的版本不会在自动检查时再次弹窗", "1".equals(app.js("(document.querySelector('#modalRoot .update-modal')?'0':'1')")));
+        String manualPayload = payloadJson.replace("\"manual\":false", "\"manual\":true");
+        app.js("window.__genesisAPI.onUpdateInfo(" + GenesisApp.jsStr(manualPayload) + ")");
+        Thread.sleep(450);
+        JsonNode dlg2 = evalTree("({open:!!document.querySelector('#modalRoot .update-modal')})");
+        check("手动检查不受「忽略此版本」影响，仍会提示新版本", dlg2 != null && dlg2.path("open").asBoolean(), String.valueOf(dlg2));
+        clickModalButton("稍后提醒");
+        Thread.sleep(300);
+        app.js("G.Bridge.setSettings(JSON.stringify({ignoredUpdateVersion:''}))");
+        // 手动检查：已是最新
+        app.js("window.__genesisAPI.onUpdateInfo(" + GenesisApp.jsStr(Json.write(Json.obj("currentVersion", "1.0.1", "hasUpdate", false, "manual", true, "latestVersion", "1.0.1", "htmlUrl", "https://github.com/lsjkkll/qiyuan-editor/releases/tag/v1.0.1"))) + ")");
+        Thread.sleep(400);
+        JsonNode toast = evalTree("({text:document.getElementById('toast').textContent,hidden:document.getElementById('toast').hidden,modal:!!document.querySelector('#modalRoot .update-modal')})");
+        check("手动检查更新且已是最新版本：提示「当前已是最新版本」", toast != null && !toast.path("hidden").asBoolean() && toast.path("text").asText().contains("当前已是最新版本 v1.0.1") && !toast.path("modal").asBoolean(), String.valueOf(toast));
+        // 手动检查失败
+        app.js("window.__genesisAPI.onUpdateInfo(" + GenesisApp.jsStr(Json.write(Json.obj("currentVersion", "1.0.1", "hasUpdate", false, "manual", true, "error", "GitHub 返回 HTTP 403"))) + ")");
+        Thread.sleep(450);
+        JsonNode errDlg = evalTree("(function(){var box=document.querySelector('#modalRoot .modal-box');var m=document.querySelector('#modalRoot .modal-body');return {title:box&&box.querySelector('h2')?box.querySelector('h2').textContent:'',text:m?m.textContent:'',btns:Array.from(document.querySelectorAll('#modalRoot .modal-foot .btn')).map(function(b){return b.textContent;})};})()");
+        check("手动检查更新失败：弹窗说明原因并可打开 Releases 页面", errDlg != null && errDlg.path("title").asText().contains("检查更新失败") && errDlg.path("text").asText().contains("HTTP 403") && errDlg.path("btns").toString().contains("打开 Releases 页面"), errDlg == null ? "null" : errDlg.toString());
+        shot("update-02-error-dialog");
+        closeAllModals();
+        // 设置对话框：自动检查更新开关可保存
+        app.js("G.App.openSettingsDialog()");
+        Thread.sleep(400);
+        JsonNode setDlg = evalTree("(function(){var c=document.getElementById('setAutoUpdate');return {exists:!!c,checked:c?c.checked:false};})()");
+        check("设置对话框包含「启动时自动检查更新」开关（默认开启）", setDlg != null && setDlg.path("exists").asBoolean() && setDlg.path("checked").asBoolean(), String.valueOf(setDlg));
+        shot("update-03-settings");
+        app.js("(function(){document.getElementById('setAutoUpdate').checked=false;})()");
+        clickModalButton("保存设置");
+        Thread.sleep(350);
+        boolean offOk = "1".equals(app.js("(G.Bridge.getSettings().autoCheckUpdate===false)?'1':'0'"));
+        app.js("G.App.openSettingsDialog()");
+        Thread.sleep(350);
+        boolean shownOff = "1".equals(app.js("(document.getElementById('setAutoUpdate')&&!document.getElementById('setAutoUpdate').checked)?'1':'0'"));
+        app.js("(function(){document.getElementById('setAutoUpdate').checked=true;})()");
+        clickModalButton("保存设置");
+        Thread.sleep(300);
+        boolean onOk = "1".equals(app.js("(G.Bridge.getSettings().autoCheckUpdate===true)?'1':'0'"));
+        check("自动检查更新开关：关闭 / 重新开启均可保存并回显", offOk && shownOff && onOk, "off=" + offOk + " shownOff=" + shownOff + " on=" + onOk);
+    }
+
     public int run() {
         int code = 0;
         String stage = env("GENESIS_SELFTEST_STAGE");
@@ -1503,6 +1588,7 @@ public final class AcceptanceRunner {
             else if ("kbd".equals(stage)) stageKbd();
             else if ("robot".equals(stage)) stageRobot();
             else if ("welcome".equals(stage)) stageWelcome();
+            else if ("update".equals(stage)) stageUpdate();
             else if ("reopen".equals(stage)) stageReopen();
             else step("未知阶段 " + stage, false);
         } catch (Throwable e) {
