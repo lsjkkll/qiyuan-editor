@@ -8,11 +8,18 @@
 
 ## 一、直接使用（无需安装 Java）
 
-| 交付物 | 位置 | 说明 |
+**从 GitHub Releases 下载（推荐）**：打开 [Releases · v1.0.0](https://github.com/lsjkkll/-/releases/tag/v1.0.0)
+
+| 交付物 | 下载链接 | 说明 |
 | --- | --- | --- |
-| **便携版（推荐直接运行）** | `GenesisEditor-Portable\GenesisEditor.exe` | 双击即可启动，已内置精简 Java 运行时，免安装、可整体拷贝到 U 盘或其它电脑 |
-| 便携版压缩包 | `dist\GenesisEditor-Portable-1.0.0-win-x64.zip` | 便携版文件夹的同内容压缩包 |
-| **Windows 安装包** | `GenesisEditor-Setup-1.0.0.exe` | 向导式安装：可选安装目录、创建开始菜单与桌面快捷方式、关联 `.geditor` 工程文件 |
+| **Windows 安装包** | [GenesisEditor-Setup-1.0.0.exe](https://github.com/lsjkkll/-/releases/download/v1.0.0/GenesisEditor-Setup-1.0.0.exe)（约 90 MB） | 向导式安装：可选安装目录、创建开始菜单与桌面快捷方式、关联 `.geditor` 工程文件 |
+| **便携版（免安装）** | [GenesisEditor-Portable-1.0.0-win-x64.zip](https://github.com/lsjkkll/-/releases/download/v1.0.0/GenesisEditor-Portable-1.0.0-win-x64.zip)（约 88 MB） | 解压后运行 `GenesisEditor-Portable\GenesisEditor.exe`；已内置精简 Java 运行时，可整体拷贝到 U 盘或其它电脑 |
+
+> 本地执行 `scripts\package.ps1` 会在项目目录生成同样的文件（`GenesisEditor-Portable\GenesisEditor.exe`、`dist\GenesisEditor-Portable-1.0.0-win-x64.zip`、`GenesisEditor-Setup-1.0.0.exe`）；这些较大的二进制产物不纳入 Git 仓库，正式下载请使用上面的 Releases 链接。
+
+SHA-256 校验值（与 Releases 页面一致）：
+- `GenesisEditor-Setup-1.0.0.exe`：`be0d649d0dbd50b0eb4b3c34607100eec399cb0a40dd52418a7dbe5f58dcae9a`
+- `GenesisEditor-Portable-1.0.0-win-x64.zip`：`1f4733ee57c64fafc19e040fec7a3a5b82d62158f954292c3fbb972b96e0138d`
 
 系统要求：Windows 10 / 11 x64。首次启动会在 `%APPDATA%\GenesisEditor` 建立数据目录（设置、草稿、历史版本、素材库、模板、日志）。
 
