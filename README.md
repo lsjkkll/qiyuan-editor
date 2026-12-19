@@ -8,12 +8,12 @@
 
 ## 一、直接使用（无需安装 Java）
 
-**从 GitHub Releases 下载（推荐）**：打开 [Releases · v1.0.0](https://github.com/lsjkkll/-/releases/tag/v1.0.0)
+**从 GitHub Releases 下载（推荐）**：打开 [Releases · v1.0.0](https://github.com/lsjkkll/qiyuan-editor/releases/tag/v1.0.0)
 
 | 交付物 | 下载链接 | 说明 |
 | --- | --- | --- |
-| **Windows 安装包** | [GenesisEditor-Setup-1.0.0.exe](https://github.com/lsjkkll/-/releases/download/v1.0.0/GenesisEditor-Setup-1.0.0.exe)（约 90 MB） | 向导式安装：可选安装目录、创建开始菜单与桌面快捷方式、关联 `.geditor` 工程文件 |
-| **便携版（免安装）** | [GenesisEditor-Portable-1.0.0-win-x64.zip](https://github.com/lsjkkll/-/releases/download/v1.0.0/GenesisEditor-Portable-1.0.0-win-x64.zip)（约 88 MB） | 解压后运行 `GenesisEditor-Portable\GenesisEditor.exe`；已内置精简 Java 运行时，可整体拷贝到 U 盘或其它电脑 |
+| **Windows 安装包** | [GenesisEditor-Setup-1.0.0.exe](https://github.com/lsjkkll/qiyuan-editor/releases/download/v1.0.0/GenesisEditor-Setup-1.0.0.exe)（约 90 MB） | 向导式安装：可选安装目录、创建开始菜单与桌面快捷方式、关联 `.geditor` 工程文件 |
+| **便携版（免安装）** | [GenesisEditor-Portable-1.0.0-win-x64.zip](https://github.com/lsjkkll/qiyuan-editor/releases/download/v1.0.0/GenesisEditor-Portable-1.0.0-win-x64.zip)（约 88 MB） | 解压后运行 `GenesisEditor-Portable\GenesisEditor.exe`；已内置精简 Java 运行时，可整体拷贝到 U 盘或其它电脑 |
 
 > 本地执行 `scripts\package.ps1` 会在项目目录生成同样的文件（`GenesisEditor-Portable\GenesisEditor.exe`、`dist\GenesisEditor-Portable-1.0.0-win-x64.zip`、`GenesisEditor-Setup-1.0.0.exe`）；这些较大的二进制产物不纳入 Git 仓库，正式下载请使用上面的 Releases 链接。
 
